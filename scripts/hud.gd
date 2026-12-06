@@ -517,8 +517,8 @@ func _build_selection_panel() -> void:
 	sel_panel.anchor_bottom = 1.0
 	sel_panel.offset_left = -290
 	sel_panel.offset_right = 290
-	sel_panel.offset_top = -126
-	sel_panel.offset_bottom = -8
+	sel_panel.offset_top = -192
+	sel_panel.offset_bottom = -74
 	root.add_child(sel_panel)
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 12)
@@ -880,8 +880,8 @@ func _build_squad_bar() -> void:
 	squad_box.anchor_bottom = 1.0
 	squad_box.offset_left = -330
 	squad_box.offset_right = 330
-	squad_box.offset_top = -192
-	squad_box.offset_bottom = -134
+	squad_box.offset_top = -66
+	squad_box.offset_bottom = -8
 	root.add_child(squad_box)
 	for n in range(1, 10):
 		var panel := PanelContainer.new()
