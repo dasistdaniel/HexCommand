@@ -1,7 +1,7 @@
 class_name CameraRig
 extends Node3D
-## Draufsicht-Kamera: WASD/Pfeile/Bildschirmrand schwenken, Q/E oder mittlere
-## Maustaste drehen und neigen, Mausrad zoomen.
+## Draufsicht-Kamera: Tasten (siehe Keys)/Pfeile/Bildschirmrand schwenken, Tasten oder
+## mittlere Maustaste drehen und neigen, Mausrad zoomen.
 
 var cam: Camera3D
 var grid: HexGrid
@@ -10,6 +10,7 @@ var yaw := 0.0
 var pitch := -0.95
 var dist := 14.0
 var demo := false          # Hauptmenü: Kamera kreist von selbst, keine Eingaben
+var locked := false        # Pausenmenü offen: keine Eingaben
 var _rot_drag := false
 var _rotate_mode := false
 var _mouse_seen := false  # Randscrollen erst nach echter Mausbewegung
@@ -36,18 +37,20 @@ func _process(delta: float) -> void:
 		return
 	var mv := Vector2.ZERO
 	var vp := get_viewport()
-	var keys := not (vp.gui_get_focus_owner() is LineEdit)   # beim Chatten nicht scrollen
-	if keys and (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)):
+	# beim Chatten und im Pausenmenü nicht scrollen
+	var keys := not locked and not (vp.gui_get_focus_owner() is LineEdit)
+	if keys and (Keys.held("cam_up") or Input.is_key_pressed(KEY_UP)):
 		mv.y -= 1.0
-	if keys and (Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)):
+	if keys and (Keys.held("cam_down") or Input.is_key_pressed(KEY_DOWN)):
 		mv.y += 1.0
-	if keys and (Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)):
+	if keys and (Keys.held("cam_left") or Input.is_key_pressed(KEY_LEFT)):
 		mv.x -= 1.0
-	if keys and (Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)):
+	if keys and (Keys.held("cam_right") or Input.is_key_pressed(KEY_RIGHT)):
 		mv.x += 1.0
 	var mp := vp.get_mouse_position()
 	var sz := vp.get_visible_rect().size
-	if _mouse_seen and DisplayServer.window_is_focused() and Rect2(Vector2.ZERO, sz).has_point(mp):
+	var edge_on: bool = not locked and bool(GameSettings.get_v("game/edge_scroll"))
+	if edge_on and _mouse_seen and DisplayServer.window_is_focused() and Rect2(Vector2.ZERO, sz).has_point(mp):
 		var edge := 6.0
 		if mp.x < edge:
 			mv.x -= 1.0
@@ -57,14 +60,15 @@ func _process(delta: float) -> void:
 			mv.y -= 1.0
 		elif mp.y > sz.y - edge:
 			mv.y += 1.0
-	if keys and Input.is_key_pressed(KEY_Q):
+	if keys and Keys.held("rot_left"):
 		yaw += 1.8 * delta
-	if keys and Input.is_key_pressed(KEY_E):
+	if keys and Keys.held("rot_right"):
 		yaw -= 1.8 * delta
 	var fwd := Vector3(0, 0, -1).rotated(Vector3.UP, yaw)
 	var right := Vector3(1, 0, 0).rotated(Vector3.UP, yaw)
 	if mv != Vector2.ZERO:
-		target += (right * mv.x - fwd * mv.y).normalized() * dist * 0.9 * delta
+		var speed: float = 0.9 * float(GameSettings.get_v("game/cam_speed")) / 100.0
+		target += (right * mv.x - fwd * mv.y).normalized() * dist * speed * delta
 	if grid != null:
 		target.x = clampf(target.x, 0.0, grid.w * Defs.HEX_W)
 		target.z = clampf(target.z, 0.0, grid.h * Defs.ROW_H)

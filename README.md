@@ -96,6 +96,10 @@ Download für Freunde: https://github.com/dasistdaniel/HexCommand/releases/lates
 | M | Musik an/aus |
 | H | Zur Basis |
 | P | Pause |
+| Leertaste | Zur letzten Warnung |
+| Esc | Abbrechen, sonst Menü (Einstellungen, Steuerung, Neu starten, Verlassen) |
+
+Die Tasten für Befehle, Kamera, Chat, Pause und Musik lassen sich unter **Einstellungen → Steuerung** ändern (im Hauptmenü und im Spiel über Esc). Dort stehen auch Grafik (Schatten, Kantenglättung, Bildraten-Grenze, Auflösung der 3D-Ansicht), Ton und Kamera-Optionen.
 
 Baumenü: Linksklick = in Auftrag geben bzw. fertiges Gebäude platzieren, Rechtsklick = abbrechen (Geld zurück).
 

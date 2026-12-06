@@ -116,52 +116,55 @@ func _unhandled_input(event: InputEvent) -> void:
 				_command(mb.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
-		match k.keycode:
-			KEY_F:
-				if not selected_units().is_empty():
-					amove = true
-					hud.show_message("Angriffsbewegung: Ziel mit Linksklick wählen")
-			KEY_G:
-				var units := selected_units()
-				if not units.is_empty():
-					set_auto((units[0].auto_mode + 1) % 4)
-			KEY_X:
-				game.submit_command({"type": "stop", "player": pid, "units": _ids(selected_units())})
-				snd("cancel")
-			KEY_B:
-				game.submit_command({"type": "deploy", "player": pid, "units": _ids(selected_units())})
-				snd("confirm")
-			KEY_M:
-				if audio != null:
-					audio.toggle_music()
-					hud.show_message("Musik " + ("an" if audio.music_level > 0 else "aus"))
-			KEY_ESCAPE:
-				if placing != "":
-					cancel_placing()
-				elif amove:
-					amove = false
-				else:
-					view.selected.clear()
-			KEY_P:
-				if game.remote:
-					hud.show_message("Pause gibt es nur im Einzelspiel")
-				else:
-					game.paused = not game.paused
-			KEY_H:
-				hud.jump_to_base()
-			KEY_SPACE:
-				hud.jump_to_alert()
-			_:
-				if k.keycode >= KEY_1 and k.keycode <= KEY_9:
-					var n := int(k.keycode - KEY_0)
-					if k.ctrl_pressed:
-						assign_squad(n, k.shift_pressed)
-					else:
-						var now := Time.get_ticks_msec() / 1000.0
-						var double := n == _last_squad_key and now - _last_squad_t < 0.35
-						_last_squad_key = n
-						_last_squad_t = now
-						select_squad(n, k.shift_pressed, double)
+		if k.keycode == KEY_ESCAPE:
+			# erst Abbrechen, sonst das Menü
+			if hud.pause_open():
+				hud.close_pause_menu()
+			elif placing != "":
+				cancel_placing()
+			elif amove:
+				amove = false
+			else:
+				hud.open_pause_menu()
+		elif hud.pause_open():
+			pass
+		elif k.keycode >= KEY_1 and k.keycode <= KEY_9:
+			var n := int(k.keycode - KEY_0)
+			if k.ctrl_pressed:
+				assign_squad(n, k.shift_pressed)
+			else:
+				var now := Time.get_ticks_msec() / 1000.0
+				var double := n == _last_squad_key and now - _last_squad_t < 0.35
+				_last_squad_key = n
+				_last_squad_t = now
+				select_squad(n, k.shift_pressed, double)
+		elif Keys.is_action(k, "attack_move"):
+			if not selected_units().is_empty():
+				amove = true
+				hud.show_message("Angriffsbewegung: Ziel mit Linksklick wählen")
+		elif Keys.is_action(k, "auto"):
+			var units := selected_units()
+			if not units.is_empty():
+				set_auto((units[0].auto_mode + 1) % 4)
+		elif Keys.is_action(k, "stop"):
+			game.submit_command({"type": "stop", "player": pid, "units": _ids(selected_units())})
+			snd("cancel")
+		elif Keys.is_action(k, "deploy"):
+			game.submit_command({"type": "deploy", "player": pid, "units": _ids(selected_units())})
+			snd("confirm")
+		elif Keys.is_action(k, "music"):
+			if audio != null:
+				audio.toggle_music()
+				hud.show_message("Musik " + ("an" if audio.music_level > 0 else "aus"))
+		elif Keys.is_action(k, "pause"):
+			if game.remote:
+				hud.show_message("Pause gibt es nur im Einzelspiel")
+			else:
+				game.paused = not game.paused
+		elif Keys.is_action(k, "base"):
+			hud.jump_to_base()
+		elif Keys.is_action(k, "alert"):
+			hud.jump_to_alert()
 
 
 # ---------------------------------------------------------------- Verbände

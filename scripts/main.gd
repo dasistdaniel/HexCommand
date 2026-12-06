@@ -6,6 +6,7 @@ var hud: Hud
 var demo_game: GameState
 var demo_view: WorldView
 var demo_rig: CameraRig
+var last_cfg: Dictionary = {}   # letztes Einzelspiel, für "Neu starten"
 var reconnecting := false
 var _reconnect_id := 0
 var game: GameState
@@ -140,6 +141,7 @@ func _setup_environment() -> void:
 	sun.light_energy = 0.85
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 80.0
+	sun.add_to_group("sun")   # Schatten an/aus: GameSettings.apply_video
 	add_child(sun)
 
 
@@ -148,10 +150,18 @@ func _setup_environment() -> void:
 ## Einzelspiel gegen die KI
 func start_game(cfg: Dictionary) -> void:
 	stop_demo()
+	last_cfg = cfg.duplicate(true)
 	game = GameState.new()
 	add_child(game)
 	game.setup(cfg)
 	_build_world(0)
+
+
+## Einzelspiel: dieselbe Karte mit denselben Gegnern von vorn
+func restart_game() -> void:
+	var cfg := last_cfg.duplicate(true)
+	_teardown_world()
+	start_game(cfg)
 
 
 ## Mehrspieler: der Server simuliert, dieses Spiel zeigt nur an und schickt Befehle

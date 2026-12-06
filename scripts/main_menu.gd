@@ -12,33 +12,8 @@ const NAV := [["single", "Einzelspieler"], ["multi", "Mehrspieler"], ["settings"
 	["controls", "Steuerung"], ["quit", "Beenden"]]
 const SIZE_NAMES := ["Klein", "Mittel", "Groß"]
 const SIZE_INFO := ["32×24 Felder, kurze Partie", "44×32 Felder, etwa 15 Minuten", "60×44 Felder, lange Partie"]
-const CONTROLS := [
-	["Auswahl", [
-		["Linksklick / Ziehen", "Einheiten auswählen"],
-		["Doppelklick", "alle gleichen Typs im Bild"],
-		["Strg + 1–9", "Verband festlegen"],
-		["1–9", "Verband auswählen"]]],
-	["Befehle", [
-		["Rechtsklick", "bewegen / angreifen"],
-		["F", "Angriffsbewegung"],
-		["X", "Stopp"],
-		["G", "Auto-Erobern umschalten"],
-		["B", "Baufahrzeug aufbauen"]]],
-	["Kamera", [
-		["WASD / Bildschirmrand", "schwenken"],
-		["Mittlere Maustaste ziehen", "Karte schieben"],
-		["Q / E, Shift + Mitte", "drehen und neigen"],
-		["Mausrad", "Zoom"],
-		["H", "zur Basis springen"],
-		["Leertaste", "zur letzten Warnung springen"]]],
-	["Sonstiges", [
-		["Minikarte Linksklick", "Kamera dorthin"],
-		["Minikarte Rechtsklick", "Einheiten schicken"],
-		["Enter", "Chat (Mehrspieler)"],
-		["P", "Pause (Einzelspiel)"],
-		["M", "Musik an / aus"]]],
-]
 
+var settings: SettingsPanel
 var main: Node
 var hud: Hud
 var audio: AudioManager
@@ -283,19 +258,28 @@ func _snd() -> void:
 # ---------------------------------------------------------------- Seiten
 
 func show_page(key: String) -> void:
-	if not _pages.has(key):
+	# "Steuerung" ist ein Reiter der Einstellungen
+	var pkey := "settings" if key == "controls" else key
+	if not _pages.has(pkey):
 		var p: Control
-		match key:
+		match pkey:
 			"single": p = _build_single()
 			"multi": p = _build_multi()
-			"settings": p = _build_settings()
-			_: p = _build_controls()
-		_pages[key] = p
+			_: p = _build_settings()
+		_pages[pkey] = p
 		_content.add_child(p)
 	page = key
 	_panel.visible = true
 	for k in _pages.keys():
-		_pages[k].visible = k == key
+		_pages[k].visible = k == pkey
+	if key == "controls":
+		settings.show_tab("keys")
+	elif key == "settings" and settings.tab == "keys":
+		settings.show_tab("video")
+	_mark_nav(key)
+
+
+func _mark_nav(key: String) -> void:
 	for k in _nav.keys():
 		if _nav[k].toggle_mode:
 			_nav[k].set_pressed_no_signal(k == key)
@@ -409,90 +393,9 @@ func _build_settings() -> Control:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 14)
 	_heading(vb, "Einstellungen")
-	_section(vb, "Ton")
-	var g := GridContainer.new()
-	g.columns = 3
-	g.add_theme_constant_override("h_separation", 16)
-	g.add_theme_constant_override("v_separation", 10)
-	vb.add_child(g)
-	_slider(g, "Gesamt", "audio/master", "")
-	_slider(g, "Musik", "audio/music", "")
-	_slider(g, "Effekte", "audio/sfx", "select")
-	_slider(g, "Ansagen", "audio/voice", "chime")
-	vb.add_child(_gap(8))
-	_section(vb, "Anzeige")
-	_toggle(vb, "Vollbild", "video/fullscreen")
-	_toggle(vb, "Bildrate an den Monitor anpassen (VSync)", "video/vsync")
-	var hint := Label.new()
-	hint.text = "Alles wird sofort übernommen und gespeichert. Tastenbelegung ändern folgt später."
-	hint.add_theme_color_override("font_color", DIM)
-	hint.add_theme_font_size_override("font_size", 13)
-	vb.add_child(_gap(8))
-	vb.add_child(hint)
-	return vb
-
-
-func _slider(parent: Control, label: String, key: String, test_sound: String) -> void:
-	_row_label(parent, label)
-	var s := HSlider.new()
-	s.min_value = 0
-	s.max_value = 100
-	s.step = 5
-	s.value = float(GameSettings.get_v(key))
-	s.custom_minimum_size = Vector2(320, 24)
-	s.focus_mode = Control.FOCUS_NONE
-	parent.add_child(s)
-	var val := Label.new()
-	val.text = "%d" % int(s.value)
-	val.custom_minimum_size = Vector2(40, 0)
-	parent.add_child(val)
-	s.value_changed.connect(func(v: float):
-		val.text = "%d" % int(v)
-		GameSettings.set_v(key, int(v))
-		if audio != null:
-			audio.apply_settings()
-			if test_sound != "":
-				audio.play(test_sound, -3.0, 0.0))
-
-
-func _toggle(parent: Control, label: String, key: String) -> void:
-	var c := CheckButton.new()
-	c.text = label
-	c.focus_mode = Control.FOCUS_NONE
-	c.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	c.button_pressed = bool(GameSettings.get_v(key))
-	c.toggled.connect(func(on: bool):
-		GameSettings.set_v(key, on)
-		GameSettings.apply_video())
-	parent.add_child(c)
-
-
-func _build_controls() -> Control:
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 14)
-	_heading(vb, "Steuerung")
-	var cols := GridContainer.new()
-	cols.columns = 2
-	cols.add_theme_constant_override("h_separation", 48)
-	cols.add_theme_constant_override("v_separation", 22)
-	vb.add_child(cols)
-	for sec in CONTROLS:
-		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 6)
-		cols.add_child(box)
-		_section(box, sec[0])
-		var g := GridContainer.new()
-		g.columns = 2
-		g.add_theme_constant_override("h_separation", 14)
-		g.add_theme_constant_override("v_separation", 5)
-		box.add_child(g)
-		for row in sec[1]:
-			var k := Label.new()
-			k.text = row[0]
-			k.custom_minimum_size = Vector2(210, 0)
-			g.add_child(k)
-			var a := Label.new()
-			a.text = row[1]
-			a.add_theme_color_override("font_color", DIM)
-			g.add_child(a)
+	settings = SettingsPanel.new()
+	settings.audio = audio
+	settings.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	settings.tab_changed.connect(func(t: String): _mark_nav("controls" if t == "keys" else "settings"))
+	vb.add_child(settings)
 	return vb

@@ -7,6 +7,9 @@ const FILE := "user://settings.cfg"
 const DEFAULTS := {
 	"audio/master": 80, "audio/music": 60, "audio/sfx": 80, "audio/voice": 90,
 	"video/fullscreen": false, "video/vsync": true,
+	# msaa: 0 aus, 1 = 2×, 2 = 4× · fps: 0 = 30, 1 = 60, 2 = 120, 3 = unbegrenzt · scale in Prozent
+	"video/shadows": true, "video/msaa": 2, "video/fps": 3, "video/scale": 100,
+	"game/edge_scroll": true, "game/cam_speed": 100,
 	"single/fac": 0, "single/color": 0, "single/size": 1, "single/win": 2,
 	"single/ai_n": 0, "single/diff": 1, "single/ai_fac": 0,
 }
@@ -25,6 +28,13 @@ static func _file() -> ConfigFile:
 static func get_v(key: String) -> Variant:
 	var parts := key.split("/")
 	return _file().get_value(parts[0], parts[1], DEFAULTS.get(key))
+
+
+## Wie get_v, für Werte ohne Eintrag in DEFAULTS
+static func get_or(key: String, fallback: Variant) -> Variant:
+	var parts := key.split("/")
+	var f := _file()
+	return f.get_value(parts[0], parts[1]) if f.has_section_key(parts[0], parts[1]) else fallback
 
 
 static func set_v(key: String, value: Variant) -> void:
@@ -51,3 +61,13 @@ static func apply_video() -> void:
 	elif not full and mode == DisplayServer.WINDOW_MODE_FULLSCREEN:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if get_v("video/vsync") else DisplayServer.VSYNC_DISABLED)
+	var fps: Array = [30, 60, 120, 0]
+	Engine.max_fps = fps[clampi(int(get_v("video/fps")), 0, 3)]
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	var aa: Array = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X]
+	tree.root.msaa_3d = aa[clampi(int(get_v("video/msaa")), 0, 2)]
+	tree.root.scaling_3d_scale = clampf(float(get_v("video/scale")) / 100.0, 0.5, 1.0)
+	for n in tree.get_nodes_in_group("sun"):
+		(n as DirectionalLight3D).shadow_enabled = bool(get_v("video/shadows"))

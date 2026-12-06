@@ -58,6 +58,12 @@ var lobby: LobbyUI
 var client: NetClient
 var chat_box: VBoxContainer
 var chat_edit: LineEdit
+var pause_menu: Control          # offen, solange nicht null
+var _pause_main: Control
+var _pause_settings: Control
+var _pause_panel: SettingsPanel
+var _was_paused := false
+var _key_texts: Array = []       # [Control, Text mit %s, Aktion]: zeigt die aktuelle Taste
 
 
 
@@ -136,17 +142,13 @@ func attach_net(c: NetClient) -> void:
 			chat_edit.visible = false
 			chat_edit.accept_event())
 	root.add_child(chat_edit)
-	var leave := _hud_button("Spiel verlassen")
-	leave.tooltip_text = "Du scheidest aus: deine Einheiten und Gebäude verschwinden, deine Felder zählen weiter für dein Team."
-	leave.pressed.connect(main.leave_game)
-	top_box.add_child(leave)
-	_on_chat("", "Enter: Chat an alle", Color.GRAY)
+	_on_chat("", "%s: Chat an alle" % Keys.label("chat"), Color.GRAY)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if chat_edit == null or not (event is InputEventKey) or not event.pressed:
+	if chat_edit == null or pause_menu != null or not (event is InputEventKey) or not event.pressed:
 		return
-	if event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
+	if Keys.is_action(event, "chat"):
 		chat_edit.visible = true
 		chat_edit.grab_focus()
 		get_viewport().set_input_as_handled()
@@ -224,7 +226,9 @@ func attach(g: GameState, inp: InputController, player_id: int) -> void:
 	alert_panel.offset_top = 48
 	alert_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	alert_panel.visible = false
-	alert_panel.add_child(UiStyle.label("Basis wird angegriffen · Leertaste springt hin", 15, Color(1, 0.72, 0.72)))
+	var alert_text := UiStyle.label("", 15, Color(1, 0.72, 0.72))
+	_key_text(alert_text, "Basis wird angegriffen · %s springt hin", "alert")
+	alert_panel.add_child(alert_text)
 	root.add_child(alert_panel)
 	msg_box = VBoxContainer.new()
 	msg_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -245,6 +249,17 @@ func _hud_button(text: String, tip := "", toggle := false) -> Button:
 	b.focus_mode = Control.FOCUS_NONE   # Tasten gehen weiter ans Spiel
 	b.add_theme_font_size_override("font_size", 13)
 	return b
+
+
+## Beschriftung, die eine Taste nennt: bleibt nach dem Umbelegen aktuell
+func _key_text(ctrl: Control, fmt: String, action: String) -> void:
+	_key_texts.append([ctrl, fmt, action])
+	ctrl.set("text", fmt % Keys.label(action))
+
+
+func _refresh_key_texts() -> void:
+	for t in _key_texts:
+		t[0].set("text", String(t[1]) % Keys.label(t[2]))
 
 
 # ---------------------------------------------------------------- Obere Leiste
@@ -287,6 +302,9 @@ func _build_top_bar() -> void:
 	top_box.add_child(clock_label)
 	pause_label = UiStyle.label("PAUSE", 0, Color(1, 0.4, 0.3))
 	top_box.add_child(pause_label)
+	var menu_btn := _hud_button("Menü", "Menü öffnen (Esc): Einstellungen, Steuerung, Spiel verlassen")
+	menu_btn.pressed.connect(open_pause_menu)
+	top_box.add_child(menu_btn)
 
 
 func _draw_share() -> void:
@@ -554,24 +572,28 @@ func _build_selection_panel() -> void:
 	cmd_box = HBoxContainer.new()
 	cmd_box.add_theme_constant_override("separation", 6)
 	right.add_child(cmd_box)
-	var atk := _hud_button("Angriff (F)", "Angriffsbewegung: danach Ziel mit Linksklick wählen. Unterwegs wird jeder Gegner bekämpft.")
+	var atk := _hud_button("", "Angriffsbewegung: danach Ziel mit Linksklick wählen. Unterwegs wird jeder Gegner bekämpft.")
+	_key_text(atk, "Angriff (%s)", "attack_move")
 	atk.pressed.connect(func():
 		input.amove = true
 		show_message("Angriffsbewegung: Ziel mit Linksklick wählen"))
 	cmd_box.add_child(atk)
-	var stop := _hud_button("Stopp (X)", "Alle Befehle abbrechen und stehen bleiben")
+	var stop := _hud_button("", "Alle Befehle abbrechen und stehen bleiben")
+	_key_text(stop, "Stopp (%s)", "stop")
 	stop.pressed.connect(func():
 		game.submit_command({"type": "stop", "player": pid, "units": input._ids(input.selected_units())})
 		_snd("cancel"))
 	cmd_box.add_child(stop)
-	deploy_btn = _hud_button("Bauhof aufbauen (B)", "Das Baufahrzeug wird auf seinem Feld zu einem Bauhof")
+	deploy_btn = _hud_button("", "Das Baufahrzeug wird auf seinem Feld zu einem Bauhof")
+	_key_text(deploy_btn, "Bauhof aufbauen (%s)", "deploy")
 	deploy_btn.pressed.connect(func(): game.submit_command({"type": "deploy", "player": pid, "units": input._ids(input.selected_units())}))
 	cmd_box.add_child(deploy_btn)
 	cmd_box.add_child(UiStyle.label("Rechtsklick: bewegen", 12, UiStyle.DIM))
 	auto_box = HBoxContainer.new()
 	auto_box.add_theme_constant_override("separation", 4)
 	right.add_child(auto_box)
-	var al := UiStyle.label("Auto (G)", 13, UiStyle.DIM)
+	var al := UiStyle.label("", 13, UiStyle.DIM)
+	_key_text(al, "Auto (%s)", "auto")
 	al.custom_minimum_size = Vector2(62, 0)
 	auto_box.add_child(al)
 	for lvl in 4:
@@ -676,11 +698,13 @@ func _build_minimap() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	vb.add_child(row)
-	var home := _hud_button("Basis (H)", "Kamera zum Bauhof")
+	var home := _hud_button("", "Kamera zum Bauhof")
+	_key_text(home, "Basis (%s)", "base")
 	home.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	home.pressed.connect(jump_to_base)
 	row.add_child(home)
-	var al := _hud_button("Alarm (Leertaste)", "Kamera zur letzten Warnung")
+	var al := _hud_button("", "Kamera zur letzten Warnung")
+	_key_text(al, "Alarm (%s)", "alert")
 	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	al.pressed.connect(jump_to_alert)
 	row.add_child(al)
@@ -774,6 +798,7 @@ func _on_message(player_id: int, text: String) -> void:
 
 
 func _on_game_over(winner_team: int) -> void:
+	close_pause_menu()
 	var won: bool = winner_team == game.players[pid].team
 	var secs := int(game.time)
 	_end_screen("SIEG!" if won else "NIEDERLAGE", Color(0.4, 1, 0.4) if won else Color(1, 0.35, 0.3),
@@ -864,6 +889,131 @@ func _panel_style() -> StyleBoxFlat:
 func _snd(sound: String) -> void:
 	if audio != null:
 		audio.ui(sound)
+
+
+# ---------------------------------------------------------------- Pausenmenü
+
+func pause_open() -> bool:
+	return pause_menu != null
+
+
+## Menü im Spiel (Esc oder Knopf oben rechts). Im Einzelspiel steht das Spiel dabei still,
+## im Mehrspieler läuft es weiter.
+func open_pause_menu() -> void:
+	if pause_menu != null or game == null or not game.running:
+		return
+	_was_paused = game.paused
+	if not game.remote:
+		game.paused = true
+	input.mouse_down = false
+	input.dragging = false
+	input.rig.locked = true
+	_snd("select")
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0, 0.55)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(bg)
+	pause_menu = bg
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiStyle.box(Color(UiStyle.PANEL, 0.98), UiStyle.LINE, 8, 1, 24))
+	center.add_child(panel)
+	var stack := VBoxContainer.new()
+	panel.add_child(stack)
+
+	# Hauptansicht
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	vb.custom_minimum_size = Vector2(300, 0)
+	stack.add_child(vb)
+	_pause_main = vb
+	var title := UiStyle.label("MENÜ" if game.remote else "PAUSE", 30, UiStyle.GOLD)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(title)
+	var secs := int(game.time)
+	var sub := UiStyle.label(("Das Spiel läuft weiter · %d:%02d" if game.remote else "Spielzeit %d:%02d") % [secs / 60, secs % 60], 13, UiStyle.DIM)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(sub)
+	_pause_button(vb, "Weiterspielen").pressed.connect(close_pause_menu)
+	_pause_button(vb, "Einstellungen").pressed.connect(_pause_show_settings.bind("video"))
+	_pause_button(vb, "Steuerung").pressed.connect(_pause_show_settings.bind("keys"))
+	if game.remote:
+		var leave := _pause_button(vb, "Spiel verlassen")
+		leave.tooltip_text = "Du scheidest aus: deine Einheiten und Gebäude verschwinden, deine Felder zählen weiter für dein Team."
+		_confirm_button(leave, "Wirklich? Du scheidest aus", main.leave_game)
+	else:
+		var again := _pause_button(vb, "Neu starten")
+		again.tooltip_text = "Dieselbe Karte mit denselben Gegnern von vorn"
+		_confirm_button(again, "Wirklich neu starten?", main.restart_game)
+		var quit := _pause_button(vb, "Zum Hauptmenü")
+		_confirm_button(quit, "Wirklich? Das Gefecht endet", main.leave_game)
+
+	# Einstellungen
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 12)
+	sv.visible = false
+	stack.add_child(sv)
+	_pause_settings = sv
+	var head := HBoxContainer.new()
+	sv.add_child(head)
+	var st := UiStyle.label("Einstellungen", 24)
+	st.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(st)
+	var back := Button.new()
+	back.text = "Zurück"
+	back.focus_mode = Control.FOCUS_NONE
+	back.custom_minimum_size = Vector2(120, 34)
+	back.pressed.connect(func():
+		_pause_settings.visible = false
+		_pause_main.visible = true)
+	head.add_child(back)
+	_pause_panel = SettingsPanel.new()
+	_pause_panel.audio = audio
+	_pause_panel.custom_minimum_size = Vector2(760, clampf(root.size.y - 150.0, 420.0, 680.0))
+	_pause_panel.keys_changed.connect(_refresh_key_texts)
+	sv.add_child(_pause_panel)
+
+
+func _pause_button(parent: Control, text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(300, 44)
+	b.add_theme_font_size_override("font_size", 17)
+	parent.add_child(b)
+	return b
+
+
+## Erst beim zweiten Klick ausführen, der erste fragt nach
+func _confirm_button(b: Button, question: String, action: Callable) -> void:
+	b.pressed.connect(func():
+		if b.has_meta("asked"):
+			action.call()
+		else:
+			b.set_meta("asked", true)
+			b.text = question
+			b.add_theme_color_override("font_color", Color(1, 0.6, 0.5))
+			b.add_theme_color_override("font_hover_color", Color(1, 0.6, 0.5)))
+
+
+func _pause_show_settings(tab: String) -> void:
+	_pause_main.visible = false
+	_pause_settings.visible = true
+	_pause_panel.show_tab(tab)
+
+
+func close_pause_menu() -> void:
+	if pause_menu == null:
+		return
+	pause_menu.queue_free()
+	pause_menu = null
+	_refresh_key_texts()
+	if game != null and not game.remote:
+		game.paused = _was_paused
+	if input != null and is_instance_valid(input.rig):
+		input.rig.locked = false
 
 
 # ---------------------------------------------------------------- Verbandsleiste
