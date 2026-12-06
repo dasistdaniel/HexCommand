@@ -9,6 +9,7 @@ var rng := RandomNumberGenerator.new()
 var _t := 0.0
 var _def_t := 0.0
 var claims: Dictionary = {}   # Zielfeld -> Ablaufzeit
+var ban: Array = []           # Einheiten, die diese KI nicht baut (nur für tools/balance.gd)
 
 
 func _init(g: GameState, player_id: int) -> void:
@@ -76,7 +77,7 @@ func _build(p: PlayerState) -> void:
 				_cmd({"type": "place", "item": q["item"], "hex": hx})
 		return
 	var want := {"kaserne": 1, "fabrik": 1, "turm": mini(5, 1 + int(game.time / 100.0)),
-		"flugplatz": 1 if game.time > 240.0 and p.counts.get("turm", 0) >= 2 else 0}
+		"flugplatz": 1 if game.time > 240.0 and p.counts.get("turm", 0) >= 2 and not ("heli" in ban) else 0}
 	for item in ["kaserne", "fabrik", "flugplatz", "turm"]:
 		if p.counts.get(item, 0) < want[item] and game.can_build(p, item) == "":
 			if p.credits >= float(Defs.BUILDINGS[item]["cost"]) * 0.5:
@@ -110,14 +111,22 @@ func _build_spot(p: PlayerState, item: String) -> int:
 
 # ---------------------------------------------------------------- Produktion
 
+## Einheit in Auftrag geben; gesperrte werden durch die Standardeinheit ihrer Art ersetzt
+func _queue(item: String) -> void:
+	if item in ban:
+		item = "schuetze" if Defs.UNITS[item]["cat"] == "inf" else "panzer"
+	if not (item in ban):
+		_cmd({"type": "queue", "item": item})
+
+
 func _produce(p: PlayerState) -> void:
 	var qi: Dictionary = p.queues["inf"]
 	if game.can_build(p, "schuetze") == "" and qi["list"].size() < 3 and p.credits > 150.0:
 		var ri := rng.randf()
-		_cmd({"type": "queue", "item": "raketen" if ri < 0.3 else ("scharf" if ri < 0.42 else "schuetze")})
+		_queue("raketen" if ri < 0.3 else ("scharf" if ri < 0.42 else "schuetze"))
 	# Hubschrauber: höchstens drei; dafür wird zeitweise auf Fahrzeuge verzichtet und gespart
 	var qa: Dictionary = p.queues["air"]
-	if game.can_build(p, "heli") == "" and qa["item"] == "":
+	if game.can_build(p, "heli") == "" and qa["item"] == "" and not ("heli" in ban):
 		var helis := 0
 		for u in _my_units():
 			if u.is_air():
@@ -152,9 +161,9 @@ func _produce(p: PlayerState) -> void:
 				enemy_air += 1
 		var rv := rng.randf()
 		if enemy_air > my_flak * 2:
-			_cmd({"type": "queue", "item": "flak"})
+			_queue("flak")
 		else:
-			_cmd({"type": "queue", "item": "panzer" if rv < 0.5 else ("artillerie" if rv < 0.68 else "buggy")})
+			_queue("panzer" if rv < 0.5 else ("artillerie" if rv < 0.68 else "buggy"))
 
 
 # ---------------------------------------------------------------- Armee
