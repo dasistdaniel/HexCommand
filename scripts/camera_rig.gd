@@ -9,6 +9,7 @@ var target := Vector3.ZERO
 var yaw := 0.0
 var pitch := -0.95
 var dist := 14.0
+var demo := false          # Hauptmenü: Kamera kreist von selbst, keine Eingaben
 var _rot_drag := false
 var _rotate_mode := false
 var _mouse_seen := false  # Randscrollen erst nach echter Mausbewegung
@@ -27,6 +28,12 @@ func focus(p: Vector3) -> void:
 
 
 func _process(delta: float) -> void:
+	if demo:
+		yaw += 0.035 * delta
+		var o := Vector3(0, 0, dist).rotated(Vector3.RIGHT, pitch).rotated(Vector3.UP, yaw)
+		cam.position = target + o
+		cam.look_at(target, Vector3.UP)
+		return
 	var mv := Vector2.ZERO
 	var vp := get_viewport()
 	var keys := not (vp.gui_get_focus_owner() is LineEdit)   # beim Chatten nicht scrollen
@@ -67,6 +74,8 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if demo:
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:

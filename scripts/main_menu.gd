@@ -46,21 +46,33 @@ var page := ""
 var _nav: Dictionary = {}       # Schlüssel -> Button
 var _pages: Dictionary = {}     # Schlüssel -> Control
 var _content: MarginContainer
+var _panel: PanelContainer
 var _map_info: Label
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = _make_theme()
+	# dahinter läuft das Demo-Gefecht: leicht abdunkeln, links für die Navigation kräftiger
 	var bg := ColorRect.new()
-	bg.color = BG
+	bg.color = Color(BG, 0.35)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-	var deco := Control.new()
-	deco.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	deco.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	deco.draw.connect(_draw_deco.bind(deco))
-	add_child(deco)
+	var grad := Gradient.new()
+	grad.set_color(0, Color(BG, 0.96))
+	grad.set_color(1, Color(BG, 0.0))
+	var gtex := GradientTexture2D.new()
+	gtex.gradient = grad
+	gtex.width = 64
+	gtex.height = 4
+	var shade := TextureRect.new()
+	shade.texture = gtex
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.anchor_bottom = 1.0
+	shade.offset_right = 620
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shade)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -115,29 +127,14 @@ func _ready() -> void:
 	# Rechts: Inhalt
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", _box(PANEL, LINE, 8))
+	panel.add_theme_stylebox_override("panel", _box(Color(PANEL, 0.95), LINE, 8))
+	panel.visible = false   # erst nach Auswahl eines Menüpunkts
+	_panel = panel
 	hb.add_child(panel)
 	_content = MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
 		_content.add_theme_constant_override("margin_" + side, 28)
 	panel.add_child(_content)
-	show_page("single")
-
-
-func _draw_deco(c: Control) -> void:
-	# ein paar Hexfelder als Hintergrundschmuck unten links
-	var r := 54.0
-	var origin := Vector2(40, c.size.y - 150)
-	for cell in [[0, 0, 0], [1, 0, 1], [0, 1, 0], [2, 0, 0], [1, 1, 2], [3, 0, 0], [2, 1, 0]]:
-		var center: Vector2 = origin + Vector2(cell[0] * r * 1.732 + (cell[1] % 2) * r * 0.866, cell[1] * r * 1.5)
-		var pts := PackedVector2Array()
-		for k in 7:
-			pts.append(center + Vector2.from_angle(PI / 6.0 + PI / 3.0 * k) * (r - 3.0))
-		if cell[2] == 1:
-			c.draw_colored_polygon(pts.slice(0, 6), Color(0.11, 0.23, 0.36, 0.55))
-		elif cell[2] == 2:
-			c.draw_colored_polygon(pts.slice(0, 6), Color(0.29, 0.14, 0.14, 0.55))
-		c.draw_polyline(pts, Color(0.14, 0.18, 0.22), 2.0, true)
 
 
 # ---------------------------------------------------------------- Bausteine
@@ -295,6 +292,7 @@ func show_page(key: String) -> void:
 		_pages[key] = p
 		_content.add_child(p)
 	page = key
+	_panel.visible = true
 	for k in _pages.keys():
 		_pages[k].visible = k == key
 	for k in _nav.keys():

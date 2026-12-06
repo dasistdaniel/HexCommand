@@ -64,6 +64,7 @@ func show_menu() -> void:
 	m.audio = audio
 	root.add_child(m)
 	menu = m
+	main.start_demo()
 
 
 ## Einzelspiel mit den gespeicherten Einstellungen starten (Test: godot -- --autostart)

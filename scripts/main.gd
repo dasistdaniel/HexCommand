@@ -3,6 +3,9 @@ extends Node
 ## und der Server-Modus ohne Grafik:  godot --headless --path . -- --server [--port=7777] [--name=Name]
 
 var hud: Hud
+var demo_game: GameState
+var demo_view: WorldView
+var demo_rig: CameraRig
 var reconnecting := false
 var _reconnect_id := 0
 var game: GameState
@@ -42,6 +45,51 @@ func _ready() -> void:
 			client.send("chat", "Hallo!")
 			if go:
 				client.send("start"))
+
+
+# ---------------------------------------------------------------- Demo hinter dem Hauptmenü
+
+## Kleines Gefecht KI gegen KI als Hintergrund des Hauptmenüs (ohne Ton, ohne Eingaben)
+func start_demo() -> void:
+	if demo_game != null or game != null or DisplayServer.get_name() == "headless":
+		return
+	var players: Array = []
+	var first := randi() % Defs.COLORS.size()
+	for k in 3:
+		players.append({"name": "KI %d" % (k + 1), "color": Defs.COLORS[(first + k * 2) % Defs.COLORS.size()],
+			"faction": k % Defs.FACTIONS.size(), "ai": true, "difficulty": 2})
+	demo_game = GameState.new()
+	add_child(demo_game)
+	demo_game.setup({"w": 32, "h": 24, "seed": randi(), "win": 70.0, "players": players})
+	demo_game.game_over.connect(_on_demo_over.bind(demo_game))
+	demo_view = WorldView.new()
+	demo_view.spectator = true
+	add_child(demo_view)
+	demo_view.setup(demo_game, 0)
+	demo_rig = CameraRig.new()
+	demo_rig.demo = true
+	add_child(demo_rig)
+	demo_rig.grid = demo_game.grid
+	demo_rig.dist = 21.0
+	demo_rig.pitch = -0.8
+	demo_rig.yaw = randf() * TAU
+	demo_rig.focus(Vector3(16 * Defs.HEX_W, 0, 12 * Defs.ROW_H))
+
+
+func stop_demo() -> void:
+	for n in [demo_rig, demo_view, demo_game]:
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+	demo_rig = null
+	demo_view = null
+	demo_game = null
+
+
+func _on_demo_over(_team: int, g: GameState) -> void:
+	await get_tree().create_timer(4.0).timeout
+	if demo_game == g:   # Menü noch offen: nächstes Gefecht
+		stop_demo()
+		start_demo()
 
 
 func _new_hud() -> void:
@@ -99,6 +147,7 @@ func _setup_environment() -> void:
 
 ## Einzelspiel gegen die KI
 func start_game(cfg: Dictionary) -> void:
+	stop_demo()
 	game = GameState.new()
 	add_child(game)
 	game.setup(cfg)
@@ -108,6 +157,7 @@ func start_game(cfg: Dictionary) -> void:
 ## Mehrspieler: der Server simuliert, dieses Spiel zeigt nur an und schickt Befehle
 func start_net_game(cfg: Dictionary, pid: int) -> void:
 	cancel_reconnect()
+	stop_demo()
 	if game != null:
 		_teardown_world()
 	hud.close_menu()

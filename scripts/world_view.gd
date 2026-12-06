@@ -9,6 +9,7 @@ signal fx_event(ev: Dictionary)
 var game: GameState
 var grid: HexGrid
 var local_pid := 0
+var spectator := false   # Zuschauer (Demo im Hauptmenü): alles sichtbar, kein Nebel
 var selected: Dictionary = {}
 var nodes: Dictionary = {}
 
@@ -231,7 +232,9 @@ func _refresh_tiles() -> void:
 	var p: PlayerState = game.players[local_pid]
 	for i in grid.n:
 		var f := 1.0
-		if p.explored[i] == 0:
+		if spectator:
+			pass
+		elif p.explored[i] == 0:
 			f = 0.12
 		elif p.visible[i] == 0:
 			f = 0.5
@@ -285,7 +288,7 @@ func _consume_events() -> void:
 	var p: PlayerState = game.players[local_pid]
 	for ev in game.events:
 		var hx: int = ev["h"]
-		var seen: bool = p.visible[hx] > 0
+		var seen: bool = spectator or p.visible[hx] > 0
 		if ev["t"] == "shot":
 			var h0: int = ev["h0"]
 			if not seen and p.visible[h0] == 0:
