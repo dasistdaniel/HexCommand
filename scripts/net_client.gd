@@ -17,6 +17,7 @@ var lobby: Dictionary = {}
 var game: GameState
 var pid := -1
 var address := ""
+var build := NetProto.build_id()   # in Tests überschreibbar
 var _was_connected := false
 var _error := ""
 
@@ -78,7 +79,10 @@ func send_cmd(cmd: Dictionary) -> void:
 func _process(_delta: float) -> void:
 	if peer == null:
 		return
-	peer.poll()
+	# eigene Referenz halten: _on_lost setzt peer während poll() auf null,
+	# ohne sie würde die Verbindung mitten im poll() freigegeben (Absturz)
+	var keep := peer
+	keep.poll()
 	if peer == null:
 		return
 	if not _was_connected and peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
@@ -95,7 +99,7 @@ func _process(_delta: float) -> void:
 
 func _on_connected() -> void:
 	_was_connected = true
-	send("hello", {"name": player_name, "version": NetProto.VERSION})
+	send("hello", {"name": player_name, "version": NetProto.VERSION, "build": build})
 
 
 func _on_lost() -> void:

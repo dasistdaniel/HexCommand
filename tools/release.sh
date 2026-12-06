@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Neue Version veröffentlichen: Build-Kennung schreiben, Windows/macOS exportieren,
+# Zips als GitHub-Release hochladen, Spielserver auf mediaqualle neu bauen.
+#
+#   tools/release.sh              alles
+#   NO_RELEASE=1 tools/release.sh ohne GitHub-Upload
+#   NO_DEPLOY=1  tools/release.sh ohne Server-Update
+#
+# Voraussetzungen: alles committet, godot im PATH, gh (github-cli) angemeldet,
+# ssh-Zugang zum Server (HEX_HOST).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+HEX_HOST="${HEX_HOST:-daniel@192.168.178.20}"
+HEX_DIR="${HEX_DIR:-hexcommand}"
+
+if [ -n "$(git status --porcelain)" ]; then
+	echo "Es gibt nicht committete Änderungen – bitte erst committen:" >&2
+	git status --short >&2
+	exit 1
+fi
+
+TAG="v$(date +%Y.%m.%d)-$(git rev-parse --short HEAD)"
+echo "$TAG" > build.txt
+echo "== Version $TAG"
+
+echo "== Export"
+rm -rf build/windows build/macos build/HexCommand-*.zip
+mkdir -p build/windows build/macos
+godot --headless --path . --export-release "Windows" build/windows/HexCommand.exe >build/export.log 2>&1
+godot --headless --path . --export-release "macOS" build/macos/HexCommand-macOS.zip >>build/export.log 2>&1
+[ -f build/windows/HexCommand.exe ] && [ -f build/macos/HexCommand-macOS.zip ] \
+	|| { echo "Export fehlgeschlagen, siehe build/export.log" >&2; exit 1; }
+python3 -c "import shutil; shutil.make_archive('build/HexCommand-Windows', 'zip', 'build/windows')"
+cp build/macos/HexCommand-macOS.zip build/
+ls -lh build/HexCommand-*.zip
+
+# Erst hochladen, dann den Server tauschen: der Link in der Fehlermeldung zeigt dann schon auf die neue Version
+if [ -z "${NO_RELEASE:-}" ]; then
+	echo "== GitHub-Release"
+	git push -q origin HEAD
+	gh release create "$TAG" build/HexCommand-Windows.zip build/HexCommand-macOS.zip \
+		--title "HexCommand $TAG" --target "$(git rev-parse HEAD)" --latest \
+		--notes "Windows: HexCommand-Windows.zip entpacken, HexCommand.exe starten. macOS: HexCommand-macOS.zip entpacken, App mit Rechtsklick → Öffnen starten."
+fi
+
+if [ -z "${NO_DEPLOY:-}" ]; then
+	echo "== Server $HEX_HOST:$HEX_DIR"
+	rsync -a --delete --exclude .godot Dockerfile docker-compose.yml .dockerignore project.godot build.txt scenes scripts "$HEX_HOST:$HEX_DIR/"
+	ssh "$HEX_HOST" "cd $HEX_DIR && docker compose up -d --build 2>&1 | tail -1 && sleep 6 && docker compose logs --tail 2"
+fi
+echo "== Fertig: $TAG"

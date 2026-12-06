@@ -13,7 +13,7 @@ RUN apt-get update \
  && mkdir /app && chown hex:hex /app
 
 WORKDIR /app
-COPY --chown=hex:hex project.godot ./
+COPY --chown=hex:hex project.godot build.tx[t] ./
 COPY --chown=hex:hex scenes ./scenes
 COPY --chown=hex:hex scripts ./scripts
 USER hex

@@ -35,7 +35,7 @@ func start(p: int = NetProto.PORT, name_: String = "HexCommand") -> Error:
 	udp = PacketPeerUDP.new()
 	if udp.bind(NetProto.DISCOVERY_PORT) != OK:
 		udp = null   # zweiter Server auf demselben Rechner: dann ohne LAN-Suche
-	print("[Server] %s läuft auf Port %d" % [server_name, port])
+	print("[Server] %s läuft auf Port %d, Version %s" % [server_name, port, NetProto.build_id()])
 	return OK
 
 
@@ -172,8 +172,11 @@ func _handle(from: int, type: String, d) -> void:
 
 
 func _on_hello(from: int, d) -> void:
-	if not (d is Dictionary) or int(d.get("version", 0)) != NetProto.VERSION:
-		_kick(from, "Andere Spielversion – bitte aktualisieren")
+	var theirs := "alt"
+	if d is Dictionary:
+		theirs = String(d.get("build", "alt"))
+	if not (d is Dictionary) or int(d.get("version", 0)) != NetProto.VERSION or theirs != NetProto.build_id():
+		_kick(from, "Andere Spielversion: du hast „%s“, der Server „%s“.\nNeue Version laden: %s" % [theirs, NetProto.build_id(), NetProto.DOWNLOAD_URL])
 		return
 	if state != "lobby":
 		_kick(from, "Das Spiel läuft bereits")
@@ -376,4 +379,4 @@ func _discovery() -> void:
 			continue
 		udp.set_dest_address(ip, pport)
 		udp.put_packet(var_to_bytes({"name": server_name, "port": port, "players": slots.size(),
-			"max": NetProto.MAX_PLAYERS, "state": state, "version": NetProto.VERSION}))
+			"max": NetProto.MAX_PLAYERS, "state": state, "version": NetProto.VERSION, "build": NetProto.build_id()}))

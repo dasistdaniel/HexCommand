@@ -4,3 +4,5 @@ build/
 *.tmp
 # temporäre Testskripte
 tools/_*.gd
+# Stand des Releases (schreibt tools/release.sh)
+build.txt

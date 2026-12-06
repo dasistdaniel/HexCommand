@@ -10,7 +10,7 @@ var hud: Hud
 var client: NetClient
 var page := ""
 var body: VBoxContainer
-var status: Label
+var status: RichTextLabel
 # Menü
 var name_edit: LineEdit
 var addr_edit: LineEdit
@@ -116,11 +116,17 @@ func show_connect(msg: String = "") -> void:
 	lan_list.item_activated.connect(_on_lan_join)
 	body.add_child(lan_list)
 
-	status = Label.new()
-	status.text = msg
-	status.add_theme_color_override("font_color", Color(1, 0.6, 0.4))
-	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status = RichTextLabel.new()
+	status.bbcode_enabled = true
+	status.fit_content = true
+	status.add_theme_color_override("default_color", Color(1, 0.6, 0.4))
+	status.meta_clicked.connect(func(meta): OS.shell_open(str(meta)))
+	status.text = _linkify(msg)
 	body.add_child(status)
+	var ver := Label.new()
+	ver.text = "Deine Version: %s" % NetProto.build_id()
+	ver.modulate = Color(0.6, 0.65, 0.7)
+	body.add_child(ver)
 	var back := Button.new()
 	back.text = "Zurück"
 	back.pressed.connect(func():
@@ -228,7 +234,7 @@ func _refresh_lan() -> void:
 	for key in _lan.keys():
 		var i: Dictionary = _lan[key]["info"]
 		var st := "läuft" if i.get("state", "") == "game" else "Lobby"
-		if int(i.get("version", 0)) != NetProto.VERSION:
+		if int(i.get("version", 0)) != NetProto.VERSION or String(i.get("build", "")) != NetProto.build_id():
 			st = "andere Version"
 		var where: String = "dieser Rechner" if key.begins_with("127.") else key
 		var idx := lan_list.add_item("%s   –   %d/%d Spieler   –   %s   (%s)" % [i.get("name", "?"), int(i.get("players", 0)), int(i.get("max", 4)), st, where])
@@ -403,6 +409,13 @@ func _setting(label: String, key: String, items: Array, sel: int, editable: bool
 	ob.disabled = not editable
 	ob.item_selected.connect(func(i: int): client.send("settings", {key: i}))
 	settings_box.add_child(ob)
+
+
+## Text für das Statusfeld: [ ] entschärfen, Web-Adressen anklickbar machen
+func _linkify(text: String) -> String:
+	var t := text.replace("[", "[lb]")
+	var re := RegEx.create_from_string("https?://\\S+")
+	return re.sub(t, "[url=$0][color=#8cc8ff][u]$0[/u][/color][/url]", true)
 
 
 func _swatch(c: Color) -> ImageTexture:

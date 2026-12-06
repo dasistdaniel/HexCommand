@@ -11,6 +11,7 @@ const PORT := 7777
 const DISCOVERY_PORT := 7779
 const DEFAULT_SERVER := "hexcommand.ids-gaming.de:2612"   # vorbelegte Adresse im Mehrspieler-Menü
 const VERSION := 2
+const DOWNLOAD_URL := "https://github.com/dasistdaniel/HexCommand/releases/latest"
 const MAX_PLAYERS := 4
 const DISCOVERY_ASK := "HEXCOMMAND?"
 const SNAP_INTERVAL := 0.1     # Einheiten 10× pro Sekunde
@@ -20,6 +21,18 @@ const SIZE_NAMES := ["Klein (32×24)", "Mittel (44×32)", "Groß (60×44)"]
 const WINS := [40.0, 50.0, 60.0, 70.0, 80.0]
 const TEAM_NAMES := ["–  allein", "Team 1", "Team 2", "Team 3", "Team 4"]
 const DIFF_NAMES := ["Leicht", "Normal", "Schwer"]
+
+
+static var _build := ""
+
+
+## Stand des Spielcodes: schreibt tools/release.sh nach build.txt (git-Commit).
+## Ohne die Datei (Entwicklung ohne Release) "dev". Server und Spieler müssen gleich sein.
+static func build_id() -> String:
+	if _build == "":
+		var s := FileAccess.get_file_as_string("res://build.txt").strip_edges()
+		_build = s if s != "" else "dev"
+	return _build
 
 
 static func encode(msg: Array) -> PackedByteArray:

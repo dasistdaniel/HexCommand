@@ -29,7 +29,7 @@ Projektordner auf den VPS kopieren (`project.godot`, `scenes/`, `scripts/`, `Doc
 docker compose up -d --build
 ```
 
-Name und Port stehen in `docker-compose.yml` (`HEX_NAME`, `HEX_PORT`). In der Firewall des VPS UDP-Port 7777 freigeben. Logs: `docker compose logs -f`. Nach Änderungen am Spielcode den Server neu bauen: Server und Spieler müssen denselben Stand haben (sonst „Andere Spielversion“, wenn sich `NetProto.VERSION` geändert hat, oder seltsames Verhalten).
+Name und Port stehen in `docker-compose.yml` (`HEX_NAME`, `HEX_PORT`). In der Firewall des VPS UDP-Port 7777 freigeben. Logs: `docker compose logs -f`. Server und Spieler müssen denselben Stand haben; neue Versionen deshalb immer mit `tools/release.sh` veröffentlichen (siehe unten).
 
 Ohne Docker, z. B. zum Testen auf dem eigenen Rechner:
 
@@ -39,18 +39,20 @@ godot --headless --path /home/daniel/HexConquer -- --server --port=7777 --name="
 
 ## Spiel an Freunde weitergeben (Windows / macOS)
 
+Neue Version veröffentlichen (alles committet, `gh` angemeldet):
+
 ```bash
-cd /home/daniel/HexConquer
-godot --headless --path . --export-release "Windows" build/windows/HexCommand.exe
-godot --headless --path . --export-release "macOS" build/macos/HexCommand-macOS.zip
+tools/release.sh
 ```
 
-Die Windows-Datei in eine Zip packen (`build/HexCommand-Windows.zip`) und zusammen mit `build/macos/HexCommand-macOS.zip` verschicken. Die Builds sind nicht signiert:
+Das Skript schreibt die Versionskennung (`v<Datum>-<Commit>`) nach `build.txt`, exportiert Windows und macOS nach `build/`, lädt beide Zips als [GitHub-Release](https://github.com/dasistdaniel/HexCommand/releases/latest) hoch und baut den Server auf mediaqualle neu. `NO_RELEASE=1` bzw. `NO_DEPLOY=1` lassen Upload bzw. Server-Update weg.
+
+**Versionsprüfung:** Server und Spieler vergleichen die Kennung beim Beitreten. Bei einem anderen Stand weist der Server den Spieler ab und zeigt beide Versionen und einen anklickbaren Link auf das neueste Release. Ohne `build.txt` (Entwicklung) heißt die Version „dev“. Test: `tools/version_test.gd`.
+
+Download für Freunde: https://github.com/dasistdaniel/HexCommand/releases/latest. Die Builds sind nicht signiert:
 
 - **Windows:** Beim ersten Start warnt SmartScreen → „Weitere Informationen“ → „Trotzdem ausführen“. Beim LAN-Spiel fragt die Windows-Firewall nach, ob das Spiel ins Netz darf → erlauben.
 - **macOS:** Zip entpacken, `HexCommand.app` in „Programme“ ziehen, dann **Rechtsklick → Öffnen** (zweimal bestätigen). Klappt das nicht: Terminal, `xattr -cr /Applications/HexCommand.app`.
-
-Alle müssen denselben Stand haben wie der Server: nach Änderungen neu exportieren und den VPS-Server neu bauen.
 
 ## Regeln (Prototyp)
 
