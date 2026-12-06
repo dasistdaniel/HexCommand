@@ -1,0 +1,216 @@
+class_name AIPlayer
+extends RefCounted
+## Einfache KI: baut die Basis aus, produziert Einheiten, erobert Felder in Gruppen
+## und verteidigt die Basis. Sie nutzt dieselben Befehle wie ein menschlicher Spieler.
+
+var game: GameState
+var pid: int
+var rng := RandomNumberGenerator.new()
+var _t := 0.0
+var _def_t := 0.0
+var claims: Dictionary = {}   # Zielfeld -> Ablaufzeit
+
+
+func _init(g: GameState, player_id: int) -> void:
+	game = g
+	pid = player_id
+	rng.randomize()
+	_t = 1.0 + player_id * 0.3
+
+
+func update(dt: float) -> void:
+	_t -= dt
+	_def_t -= dt
+	if _t > 0.0:
+		return
+	_t = 1.0
+	var p: PlayerState = game.players[pid]
+	if not p.alive:
+		return
+	_build(p)
+	_produce(p)
+	_army(p)
+
+
+func _cmd(c: Dictionary) -> void:
+	c["player"] = pid
+	game.submit_command(c)
+
+
+func _my_units() -> Array:
+	var out: Array = []
+	for e in game.ents.values():
+		if e.kind == "unit" and e.owner_id == pid:
+			out.append(e)
+	return out
+
+
+func _my_buildings(type: String = "") -> Array:
+	var out: Array = []
+	for e in game.ents.values():
+		if e.kind == "building" and e.owner_id == pid and (type == "" or e.type == type):
+			out.append(e)
+	return out
+
+
+func _enemy_base() -> int:
+	for e in game.ents.values():
+		if e.kind == "building" and not game.allied(e.owner_id, pid) and e.type == "bauhof":
+			return e.hex
+	return -1
+
+
+# ---------------------------------------------------------------- Basisbau
+
+func _build(p: PlayerState) -> void:
+	if p.counts.get("bauhof", 0) == 0:
+		for u in _my_units():
+			if u.def.get("mcv", false) and u.order.is_empty():
+				_cmd({"type": "deploy", "units": [u.id]})
+		return
+	var q: Dictionary = p.queues["bld"]
+	if q["item"] != "":
+		if q["ready"]:
+			var hx := _build_spot(p, q["item"])
+			if hx >= 0:
+				_cmd({"type": "place", "item": q["item"], "hex": hx})
+		return
+	var want := {"kaserne": 1, "fabrik": 1, "turm": mini(5, 1 + int(game.time / 100.0))}
+	for item in ["kaserne", "fabrik", "turm"]:
+		if p.counts.get(item, 0) < want[item] and game.can_build(p, item) == "":
+			if p.credits >= float(Defs.BUILDINGS[item]["cost"]) * 0.5:
+				_cmd({"type": "queue", "item": item})
+			return
+
+
+func _build_spot(p: PlayerState, item: String) -> int:
+	var best := -1
+	var best_s := INF
+	var enemy := _enemy_base()
+	for b in _my_buildings("bauhof"):
+		for i in game.grid.in_radius(b.hex, Defs.BUILD_RADIUS):
+			if game.can_place(p, item, i) != "":
+				continue
+			var crowded := false
+			for j in game.grid.nbs[i]:
+				if game.grid.building[j] != 0:
+					crowded = true
+					break
+			if crowded:
+				continue
+			var s := game.grid.dist(i, b.hex) + rng.randf() * 0.8
+			if item == "turm" and enemy >= 0:
+				s = game.grid.dist(i, enemy) + rng.randf() * 1.5
+			if s < best_s:
+				best_s = s
+				best = i
+	return best
+
+
+# ---------------------------------------------------------------- Produktion
+
+func _produce(p: PlayerState) -> void:
+	var qi: Dictionary = p.queues["inf"]
+	if game.can_build(p, "schuetze") == "" and qi["list"].size() < 3 and p.credits > 150.0:
+		_cmd({"type": "queue", "item": "raketen" if rng.randf() < 0.35 else "schuetze"})
+	var qv: Dictionary = p.queues["veh"]
+	if game.can_build(p, "panzer") != "" or qv["list"].size() >= 2:
+		return
+	if p.counts.get("bauhof", 0) == 0:
+		var has_mcv := false
+		for u in _my_units():
+			if u.def.get("mcv", false):
+				has_mcv = true
+		if not has_mcv:
+			_cmd({"type": "queue", "item": "baufahrzeug"})
+		return
+	if p.credits > 600.0:
+		_cmd({"type": "queue", "item": "panzer" if rng.randf() < 0.6 else "buggy"})
+
+
+# ---------------------------------------------------------------- Armee
+
+func _army(p: PlayerState) -> void:
+	var g := game.grid
+	var mine: Array = []
+	var enemies: Array = []
+	for e in game.ents.values():
+		if e.kind != "unit":
+			continue
+		if e.owner_id == pid:
+			if float(e.def["dmg"]) > 0.0:
+				mine.append(e)
+		elif not game.allied(e.owner_id, pid):
+			enemies.append(e)
+
+	# Verteidigung: Gegner nahe der eigenen Gebäude
+	if _def_t <= 0.0:
+		var threat := -1
+		var blds := _my_buildings()
+		for en in enemies:
+			for b in blds:
+				if g.dist(en.hex, b.hex) <= 5:
+					threat = en.hex
+					break
+			if threat >= 0:
+				break
+		if threat >= 0:
+			_def_t = 6.0
+			var near: Array = mine.filter(func(u): return g.dist(u.hex, threat) <= 12)
+			near.sort_custom(func(a, b): return g.dist(a.hex, threat) < g.dist(b.hex, threat))
+			var ids: Array = []
+			for u in near.slice(0, 8):
+				ids.append(u.id)
+			if not ids.is_empty():
+				_cmd({"type": "move", "units": ids, "hex": threat, "amove": true})
+				return
+
+	# Untätige Einheiten (auf gesichertem eigenen Feld) ziehen los, um Felder zu erobern
+	for k in claims.keys():
+		if claims[k] < game.time or (game.allied(g.tile_owner[k], pid) and g.control[k] >= 100.0):
+			claims.erase(k)
+	var idle: Array = []
+	for u in mine:
+		if not u.order.is_empty() or u.next_hex >= 0 or not u.path.is_empty():
+			continue
+		if not game.allied(g.tile_owner[u.hex], pid) or g.control[u.hex] < 100.0:
+			continue
+		idle.append(u)
+	while not idle.is_empty():
+		var lead: Entity = idle.pop_back()
+		var group: Array = [lead]
+		for k in range(idle.size() - 1, -1, -1):
+			if group.size() >= 6:
+				break
+			if g.dist(idle[k].hex, lead.hex) <= 3:
+				group.append(idle[k])
+				idle.remove_at(k)
+		var tgt := _capture_target(lead.hex)
+		if tgt < 0:
+			continue
+		claims[tgt] = game.time + 30.0
+		var ids: Array = []
+		for u in group:
+			ids.append(u.id)
+		_cmd({"type": "move", "units": ids, "hex": tgt, "amove": true})
+
+
+func _capture_target(from: int) -> int:
+	var g := game.grid
+	var best := -1
+	var best_s := INF
+	for i in g.n:
+		if not g.walkable(i) or claims.has(i):
+			continue
+		var own := g.tile_owner[i]
+		if own >= 0 and game.allied(own, pid) and g.control[i] >= 100.0:
+			continue
+		var s := float(g.dist(from, i)) + rng.randf() * 1.5
+		if g.resource[i] == 1:
+			s -= 6.0
+		if own >= 0 and not game.allied(own, pid):
+			s -= 1.5
+		if s < best_s:
+			best_s = s
+			best = i
+	return best

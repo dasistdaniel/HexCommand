@@ -1,0 +1,200 @@
+class_name HexGrid
+extends RefCounted
+## Hexfeld-Karte: "pointy-top" Hexfelder, gespeichert im "odd-r"-Raster.
+## Enthält Gelände, Besitz/Eroberung, Belegung und die Wegfindung.
+
+const NB_EVEN := [[1, 0], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]]
+const NB_ODD := [[1, 0], [1, -1], [0, -1], [-1, 0], [0, 1], [1, 1]]
+
+var w: int
+var h: int
+var n: int
+var terrain := PackedByteArray()
+var height := PackedByteArray()      # Hügelstufe 0..2
+var resource := PackedByteArray()    # 1 = Rohstofffeld
+var tile_owner := PackedInt32Array() # -1 = neutral
+var control := PackedFloat32Array()  # 0..100
+var capturer := PackedInt32Array()   # wer ein neutrales Feld gerade einnimmt
+var building := PackedInt32Array()   # Gebäude-ID oder 0
+var occ := PackedInt32Array()        # belegte Kapazität (inkl. Reservierungen)
+var cq := PackedInt32Array()
+var cr := PackedInt32Array()
+var px := PackedFloat32Array()
+var pz := PackedFloat32Array()
+var nbs: Array = []
+var astar := AStar2D.new()
+
+
+func _init(width: int, hgt: int) -> void:
+	w = width
+	h = hgt
+	n = w * h
+	terrain.resize(n)
+	height.resize(n)
+	resource.resize(n)
+	tile_owner.resize(n)
+	control.resize(n)
+	capturer.resize(n)
+	building.resize(n)
+	occ.resize(n)
+	cq.resize(n)
+	cr.resize(n)
+	px.resize(n)
+	pz.resize(n)
+	terrain.fill(0)
+	height.fill(0)
+	resource.fill(0)
+	tile_owner.fill(-1)
+	control.fill(0.0)
+	capturer.fill(-1)
+	building.fill(0)
+	occ.fill(0)
+	nbs.resize(n)
+	for row in h:
+		for col in w:
+			var i := row * w + col
+			cq[i] = col - ((row - (row & 1)) >> 1)
+			cr[i] = row
+			px[i] = Defs.HEX_W * (col + 0.5 * (row & 1))
+			pz[i] = Defs.ROW_H * row
+			var list := PackedInt32Array()
+			var dirs: Array = NB_ODD if (row & 1) == 1 else NB_EVEN
+			for d in dirs:
+				var c: int = col + d[0]
+				var r: int = row + d[1]
+				if c >= 0 and c < w and r >= 0 and r < h:
+					list.append(r * w + c)
+			nbs[i] = list
+
+
+func idx(col: int, row: int) -> int:
+	if col < 0 or row < 0 or col >= w or row >= h:
+		return -1
+	return row * w + col
+
+
+func from_cube(q: int, r: int) -> int:
+	return idx(q + ((r - (r & 1)) >> 1), r)
+
+
+func dist(a: int, b: int) -> int:
+	var dq := cq[a] - cq[b]
+	var dr := cr[a] - cr[b]
+	return (absi(dq) + absi(dr) + absi(dq + dr)) / 2
+
+
+func top_y(i: int) -> float:
+	match terrain[i]:
+		Defs.T_WATER:
+			return 0.06
+		Defs.T_MOUNTAIN:
+			return 0.35 + height[i] * Defs.HEIGHT_STEP
+	return 0.2 + height[i] * Defs.HEIGHT_STEP
+
+
+func center(i: int) -> Vector3:
+	return Vector3(px[i], top_y(i), pz[i])
+
+
+func pick(x: float, z: float) -> int:
+	var q := sqrt(3.0) / 3.0 * x - z / 3.0
+	var r := 2.0 / 3.0 * z
+	var s := -q - r
+	var rq := roundf(q)
+	var rr := roundf(r)
+	var rs := roundf(s)
+	var dq := absf(rq - q)
+	var dr := absf(rr - r)
+	var ds := absf(rs - s)
+	if dq > dr and dq > ds:
+		rq = -rr - rs
+	elif dr > ds:
+		rr = -rq - rs
+	return from_cube(int(rq), int(rr))
+
+
+func terrain_ok(i: int) -> bool:
+	var t := terrain[i]
+	return t == Defs.T_PLAIN or t == Defs.T_FOREST
+
+
+func walkable(i: int) -> bool:
+	return terrain_ok(i) and building[i] == 0
+
+
+func speed_factor(i: int) -> float:
+	var f := 0.6 if terrain[i] == Defs.T_FOREST else 1.0
+	if height[i] > 0:
+		f *= 0.85
+	return f
+
+
+func in_radius(i: int, radius: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var q0 := cq[i]
+	var r0 := cr[i]
+	for dq in range(-radius, radius + 1):
+		var lo := maxi(-radius, -dq - radius)
+		var hi := mini(radius, -dq + radius)
+		for dr in range(lo, hi + 1):
+			var j := from_cube(q0 + dq, r0 + dr)
+			if j >= 0:
+				out.append(j)
+	return out
+
+
+func setup_astar() -> void:
+	astar.clear()
+	for i in n:
+		if terrain_ok(i):
+			astar.add_point(i, Vector2(px[i], pz[i]), 1.0 / speed_factor(i))
+	for i in n:
+		if not astar.has_point(i):
+			continue
+		for j in nbs[i]:
+			if j > i and astar.has_point(j):
+				astar.connect_points(i, j)
+
+
+func set_blocked(i: int, blocked: bool) -> void:
+	if astar.has_point(i):
+		astar.set_point_disabled(i, blocked)
+
+
+## Nächstes begehbares Feld um 'target', möglichst nahe an 'from'.
+func nearest_walkable(target: int, from: int) -> int:
+	for radius in range(1, 5):
+		var best := -1
+		var best_d := 1 << 30
+		for j in in_radius(target, radius):
+			if dist(j, target) != radius or not walkable(j):
+				continue
+			var d := dist(j, from)
+			if d < best_d:
+				best_d = d
+				best = j
+		if best >= 0:
+			return best
+	return -1
+
+
+## Weg von 'from' nach 'to' (ohne Startfeld). 'avoid' wird dabei gemieden.
+func find_path(from: int, to: int, avoid: int = -1) -> Array[int]:
+	var out: Array[int] = []
+	if from < 0 or to < 0 or not astar.has_point(from):
+		return out
+	var goal := to
+	if not astar.has_point(goal) or astar.is_point_disabled(goal):
+		goal = nearest_walkable(to, from)
+		if goal < 0:
+			return out
+	var toggled := false
+	if avoid >= 0 and avoid != goal and avoid != from and astar.has_point(avoid) and not astar.is_point_disabled(avoid):
+		astar.set_point_disabled(avoid, true)
+		toggled = true
+	var p := astar.get_id_path(from, goal, true)
+	if toggled:
+		astar.set_point_disabled(avoid, false)
+	for k in range(1, p.size()):
+		out.append(int(p[k]))
+	return out

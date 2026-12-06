@@ -1,0 +1,1109 @@
+class_name GameState
+extends Node
+## Autoritative Spielsimulation. Alle Spieleraktionen laufen als Befehle über
+## submit_command(). So kann später ein Netzwerk-Host dieselben Befehle verarbeiten.
+
+signal message(player_id: int, text: String)
+signal game_over(winner_team: int)   # Team des Siegers, -1 = niemand
+## Ereignisse für Ansagen/Töne (key z. B. "unit_ready", "base_attack", "tile_lost")
+signal announce(player_id: int, key: String, hex: int)
+
+var grid: HexGrid
+var players: Array = []
+var ents: Dictionary = {}
+var next_id := 1
+var commands: Array = []
+var events: Array = []          # für die Grafik: Schüsse, Explosionen
+var hex_units: Dictionary = {}  # Feld -> Array von Einheiten-IDs
+var ais: Array = []
+var win_percent := 60.0
+var walkable_total := 1
+var running := false
+var paused := false
+var winner := -1               # Siegerteam
+var time := 0.0
+## Mehrspieler-Client: keine eigene Simulation, Zustand kommt vom Server (NetClient.apply_snapshot)
+var remote := false
+var cmd_sink: Callable          # im Client-Modus: Befehle an den Server schicken
+
+var _acc := 0.0
+var _income_t := 0.0
+var _stats_t := 0.0
+var _vis_t := 0.0
+var _alarm_t: Dictionary = {}
+var _auto_t := 0.0
+var _next_group := 1
+var _auto_claims: Dictionary = {}   # Spieler -> {Feld: Ablaufzeit}
+var _inf_slots: Array = []
+var _veh_slots: Array = []
+
+
+func setup(cfg: Dictionary) -> void:
+	_inf_slots.append(Vector2.ZERO)
+	for k in 6:
+		_inf_slots.append(Vector2.from_angle(PI / 3.0 * k + PI / 6.0) * 0.34)
+	for k in 12:
+		_inf_slots.append(Vector2.from_angle(PI / 6.0 * k) * 0.64)
+	_veh_slots = [Vector2(-0.36, -0.34), Vector2(0.36, 0.34), Vector2(0.36, -0.34), Vector2(-0.36, 0.34), Vector2.ZERO]
+
+	grid = HexGrid.new(cfg["w"], cfg["h"])
+	var pcfgs: Array = cfg["players"]
+	var starts: Array = MapGen.generate(grid, cfg["seed"], pcfgs.size())
+	grid.setup_astar()
+	win_percent = cfg["win"]
+	walkable_total = 0
+	for i in grid.n:
+		if grid.terrain_ok(i):
+			walkable_total += 1
+	for pi in pcfgs.size():
+		var pc: Dictionary = pcfgs[pi]
+		var p := PlayerState.new(pi, pc["name"], pc["color"], pc["faction"], pc["ai"], grid.n)
+		p.team = int(pc.get("team", pi))
+		p.credits = Defs.START_CREDITS
+		p.new_auto = 0 if pc["ai"] else 2
+		p.prod_group = _next_group
+		_next_group += 1
+		if pc["ai"]:
+			var diff: int = pc.get("difficulty", 1)
+			p.income_mult = [0.75, 1.0, 1.3][diff]
+			p.speed_mult = [0.8, 1.0, 1.25][diff]
+		players.append(p)
+	if remote:
+		running = true
+		return
+	# Startplätze nach Team vergeben: Verbündete starten nebeneinander
+	var order: Array = range(players.size())
+	order.sort_custom(func(a, b): return players[a].team < players[b].team or (players[a].team == players[b].team and a < b))
+	for oi in order.size():
+		var pi: int = order[oi]
+		var s: int = starts[oi]
+		for j in grid.in_radius(s, 2):
+			if grid.terrain_ok(j):
+				grid.tile_owner[j] = pi
+				grid.control[j] = 100.0
+		var b := spawn_building(pi, "bauhof", s)
+		for k in 4:
+			var t := "schuetze" if k < 3 else "buggy"
+			var hx := _free_hex_near(s, int(Defs.UNITS[t]["slots"]))
+			if hx >= 0:
+				spawn_unit(pi, t, hx, b.pos)
+		if players[pi].is_ai:
+			ais.append(AIPlayer.new(self, pi))
+	_rebuild_hex_units()
+	_update_counts()
+	_update_stats()
+	_update_visibility()
+	running = true
+
+
+func submit_command(cmd: Dictionary) -> void:
+	if remote:
+		if cmd_sink.is_valid():
+			cmd_sink.call(cmd)
+		return
+	commands.append(cmd)
+
+
+func _process(delta: float) -> void:
+	if not running or paused or remote:
+		return
+	_acc += minf(delta, 1.0)
+	while _acc >= Defs.TICK and running:
+		_acc -= Defs.TICK
+		step(Defs.TICK)
+
+
+func step(dt: float) -> void:
+	time += dt
+	_rebuild_hex_units()
+	_update_counts()
+	_process_commands()
+	_update_auto(dt)
+	for ai in ais:
+		ai.update(dt)
+	for p in players:
+		if p.alive:
+			for cat in ["bld", "inf", "veh"]:
+				_update_queue(p, cat, dt)
+	_income_t += dt
+	if _income_t >= 1.0:
+		_income_t -= 1.0
+		for p in players:
+			if p.alive:
+				p.credits += p.income
+	for e in ents.values():
+		if e.dead:
+			continue
+		if e.kind == "unit":
+			_update_unit(e, dt)
+		else:
+			_update_building(e, dt)
+	_update_capture(dt)
+	_stats_t += dt
+	if _stats_t >= 0.5:
+		_stats_t = 0.0
+		_update_stats()
+	_vis_t += dt
+	if _vis_t >= 0.25:
+		_vis_t = 0.0
+		_update_visibility()
+	if events.size() > 3000:
+		events.clear()
+
+
+# ---------------------------------------------------------------- Abfragen
+
+func can_build(p: PlayerState, item: String) -> String:
+	var d := Defs.get_def(item)
+	if d.is_empty() or not d.get("buildable", true):
+		return "Nicht baubar"
+	var prod: String = Defs.PRODUCER[d["cat"]]
+	if p.counts.get(prod, 0) == 0:
+		return "Benötigt " + String(Defs.get_def(prod)["name"])
+	for r in d["req"]:
+		if p.counts.get(r, 0) == 0:
+			return "Benötigt " + String(Defs.get_def(r)["name"])
+	return ""
+
+
+func can_place(p: PlayerState, item: String, hx: int) -> String:
+	if hx < 0:
+		return "Außerhalb der Karte"
+	if not grid.walkable(hx):
+		return "Hier kann nicht gebaut werden"
+	if grid.tile_owner[hx] < 0 or not allied(grid.tile_owner[hx], p.id) or grid.control[hx] < 100.0:
+		return "Nur auf eigenen oder verbündeten Feldern"
+	if grid.resource[hx] == 1:
+		return "Nicht auf Rohstofffeldern"
+	if grid.occ[hx] > 0:
+		return "Feld ist belegt"
+	for e in ents.values():
+		if e.kind == "building" and e.owner_id == p.id and e.type == "bauhof":
+			if grid.dist(e.hex, hx) <= Defs.BUILD_RADIUS:
+				return ""
+	return "Außerhalb des Bauradius"
+
+
+## Gleiches Team (oder derselbe Spieler)?
+func allied(a: int, b: int) -> bool:
+	if a == b:
+		return true
+	if a < 0 or b < 0:
+		return false
+	return players[a].team == players[b].team
+
+
+func is_visible_to(e: Entity, pid: int) -> bool:
+	if allied(e.owner_id, pid):
+		return true
+	var p: PlayerState = players[pid]
+	if p.is_ai:
+		return true
+	if e.kind == "building":
+		return p.explored[e.hex] == 1
+	var v: int = p.visible[e.hex]
+	if v == 0:
+		return false
+	if grid.terrain[e.hex] == Defs.T_FOREST and v < 2:
+		return false
+	return true
+
+
+func building_at(hx: int) -> Entity:
+	if hx < 0:
+		return null
+	var id := grid.building[hx]
+	if id == 0:
+		return null
+	return ents.get(id)
+
+
+# ---------------------------------------------------------------- Erzeugen / Entfernen
+
+func spawn_building(pid: int, type: String, hx: int) -> Entity:
+	var e := Entity.new()
+	e.id = next_id
+	next_id += 1
+	e.kind = "building"
+	e.type = type
+	e.def = Defs.BUILDINGS[type]
+	e.owner_id = pid
+	e.hp = float(e.def["hp"])
+	e.max_hp = e.hp
+	e.hex = hx
+	e.pos = grid.center(hx)
+	grid.building[hx] = e.id
+	grid.set_blocked(hx, true)
+	grid.tile_owner[hx] = pid
+	grid.control[hx] = 100.0
+	grid.capturer[hx] = -1
+	ents[e.id] = e
+	return e
+
+
+func spawn_unit(pid: int, type: String, hx: int, from_pos: Vector3) -> Entity:
+	var e := Entity.new()
+	e.id = next_id
+	next_id += 1
+	e.kind = "unit"
+	e.type = type
+	e.def = Defs.UNITS[type]
+	e.owner_id = pid
+	e.hp = float(e.def["hp"])
+	e.max_hp = e.hp
+	e.hex = hx
+	e.goal = hx
+	e.pos = from_pos
+	e.facing = randf() * TAU
+	grid.occ[hx] += int(e.def["slots"])
+	ents[e.id] = e
+	return e
+
+
+func _kill(e: Entity) -> void:
+	if e.dead:
+		return
+	e.dead = true
+	if e.kind == "unit":
+		var s := int(e.def["slots"])
+		grid.occ[e.hex] -= s
+		if e.next_hex >= 0:
+			grid.occ[e.next_hex] -= s
+	else:
+		grid.building[e.hex] = 0
+		grid.set_blocked(e.hex, false)
+	ents.erase(e.id)
+	var size := 1.6 if e.kind == "building" else (0.35 if e.is_infantry() else 0.8)
+	events.append({"t": "boom", "p": e.pos, "s": size, "h": e.hex})
+
+
+# ---------------------------------------------------------------- Befehle
+
+func _process_commands() -> void:
+	var cmds := commands
+	commands = []
+	for c in cmds:
+		_exec(c)
+
+
+func _exec(c: Dictionary) -> void:
+	var pid: int = c.get("player", -1)
+	if pid < 0 or pid >= players.size() or not players[pid].alive:
+		return
+	var p: PlayerState = players[pid]
+	var ctype := String(c.get("type", ""))
+	if ctype in ["move", "attack", "stop", "deploy"]:
+		for u in _owned_units(pid, c.get("units", [])):
+			u.auto_mode = 0
+	match ctype:
+		"auto":
+			_cmd_auto(pid, c["units"], int(c["level"]))
+		"squad":
+			_cmd_squad(pid, c["units"], int(c["squad"]), c.get("add", false))
+		"prod_squad":
+			p.prod_squad = clampi(int(c["squad"]), 0, 9)
+		"new_auto":
+			p.new_auto = clampi(int(c["level"]), 0, 3)
+		"move":
+			_cmd_move(pid, c["units"], c["hex"], c.get("amove", false))
+		"attack":
+			var t: Entity = ents.get(c["target"])
+			if t == null or allied(t.owner_id, pid):
+				return
+			for u in _owned_units(pid, c["units"]):
+				if float(u.def["dmg"]) > 0.0:
+					u.order = {"type": "attack", "target": t.id}
+					u.repath_t = 0.0
+		"stop":
+			for u in _owned_units(pid, c["units"]):
+				u.order = {}
+				u.path.clear()
+				u.target_id = 0
+		"deploy":
+			for u in _owned_units(pid, c["units"]):
+				if u.def.get("mcv", false):
+					u.order = {"type": "deploy"}
+		"rally":
+			p.rally[c["cat"]] = c["hex"]
+		"queue":
+			_cmd_queue(p, c["item"])
+		"cancel":
+			_cmd_cancel(p, c["item"])
+		"place":
+			_cmd_place(p, c["item"], c["hex"])
+
+
+func _owned_units(pid: int, ids: Array) -> Array:
+	var out: Array = []
+	for id in ids:
+		var e: Entity = ents.get(id)
+		if e != null and not e.dead and e.kind == "unit" and e.owner_id == pid:
+			out.append(e)
+	return out
+
+
+func _cmd_move(pid: int, ids: Array, hx: int, amove: bool) -> void:
+	var units := _owned_units(pid, ids)
+	if units.is_empty() or hx < 0 or hx >= grid.n:
+		return
+	var dests := _distribute(units, hx)
+	for u in units:
+		u.order = {"type": "amove" if amove else "move"}
+		u.target_id = 0
+		_move_to(u, dests[u.id])
+
+
+## Verteilt eine Gruppe auf Felder rund um das Ziel, jedes Feld bis zur Kapazitätsgrenze.
+func _distribute(units: Array, hx: int) -> Dictionary:
+	var group := {}
+	for u in units:
+		group[u.id] = true
+	var cands: Array[int] = []
+	var seen := {hx: true}
+	var queue: Array[int] = [hx]
+	var head := 0
+	while head < queue.size() and cands.size() < 60:
+		var c := queue[head]
+		head += 1
+		if grid.walkable(c):
+			cands.append(c)
+		for nb in grid.nbs[c]:
+			if not seen.has(nb) and grid.terrain_ok(nb):
+				seen[nb] = true
+				queue.append(nb)
+	var free := {}
+	for c in cands:
+		var f := Defs.HEX_CAPACITY - grid.occ[c]
+		for u in units:
+			if u.hex == c or u.next_hex == c:
+				f += int(u.def["slots"])
+		free[c] = f
+	var sorted := units.duplicate()
+	sorted.sort_custom(func(a, b): return grid.dist(a.hex, hx) < grid.dist(b.hex, hx))
+	var out := {}
+	for u in sorted:
+		var s := int(u.def["slots"])
+		out[u.id] = hx
+		for c in cands:
+			if free[c] >= s:
+				free[c] -= s
+				out[u.id] = c
+				break
+	return out
+
+
+## Verband n festlegen (add = false: ersetzt den Verband) oder Einheiten hinzufügen.
+## Eine Einheit gehört immer nur zu einem Verband, dadurch werden Verbände zusammengelegt.
+func _cmd_squad(pid: int, ids: Array, n: int, add: bool) -> void:
+	n = clampi(n, 0, 9)
+	var units := _owned_units(pid, ids)
+	if n > 0 and not add:
+		var keep := {}
+		for u in units:
+			keep[u.id] = true
+		for e in ents.values():
+			if e.kind == "unit" and e.owner_id == pid and e.squad == n and not keep.has(e.id):
+				e.squad = 0
+	for u in units:
+		u.squad = n
+
+
+func _cmd_auto(pid: int, ids: Array, level: int) -> void:
+	var units := _owned_units(pid, ids).filter(func(u): return float(u.def["power"]) > 0.0)
+	if units.is_empty():
+		return
+	var avg := Vector3.ZERO
+	for u in units:
+		avg += u.pos
+	avg /= units.size()
+	var anchor := grid.pick(avg.x, avg.z)
+	if anchor < 0 or not grid.terrain_ok(anchor):
+		anchor = units[0].hex
+	var gid := _next_group
+	_next_group += 1
+	for u in units:
+		u.auto_mode = clampi(level, 0, 3)
+		u.auto_anchor = anchor
+		u.auto_group = gid
+		if level > 0 and u.order.get("type", "") != "attack":
+			u.order = {}
+			u.path.clear()
+	_auto_t = 0.0
+
+
+## Steuert Einheiten im Auto-Modus: untätige Trupps suchen sich das nächste Feld zum Erobern.
+func _update_auto(dt: float) -> void:
+	_auto_t -= dt
+	if _auto_t > 0.0:
+		return
+	_auto_t = 1.0
+	for pid in _auto_claims.keys():
+		var cl: Dictionary = _auto_claims[pid]
+		for k in cl.keys():
+			if cl[k] < time or (allied(grid.tile_owner[k], pid) and grid.control[k] >= 100.0):
+				cl.erase(k)
+	var groups := {}
+	for e in ents.values():
+		if e.kind != "unit" or e.auto_mode <= 0:
+			continue
+		if not e.order.is_empty() or e.next_hex >= 0 or not e.path.is_empty():
+			continue
+		if not allied(grid.tile_owner[e.hex], e.owner_id) or grid.control[e.hex] < 100.0:
+			continue   # Feld wird noch erobert: bleiben
+		if not groups.has(e.auto_group):
+			groups[e.auto_group] = []
+		groups[e.auto_group].append(e)
+	for gid in groups.keys():
+		var idle: Array = groups[gid]
+		while not idle.is_empty():
+			var lead: Entity = idle.pop_back()
+			var squad: Array = [lead]
+			for k in range(idle.size() - 1, -1, -1):
+				if squad.size() >= 5:
+					break
+				if grid.dist(idle[k].hex, lead.hex) <= 2:
+					squad.append(idle[k])
+					idle.remove_at(k)
+			var tgt := _auto_target(lead.owner_id, lead.hex, lead.auto_anchor, lead.auto_mode)
+			if tgt < 0:
+				continue
+			if not _auto_claims.has(lead.owner_id):
+				_auto_claims[lead.owner_id] = {}
+			_auto_claims[lead.owner_id][tgt] = time + 30.0
+			var dests := _distribute(squad, tgt)
+			for u in squad:
+				u.order = {"type": "amove"}
+				_move_to(u, dests[u.id])
+
+
+func _auto_target(pid: int, from: int, anchor: int, level: int) -> int:
+	var radius: int = [0, 3, 6, 10][level]
+	var claims: Dictionary = _auto_claims.get(pid, {})
+	var passes := 1 if level == 1 else 3
+	for pass_i in passes:
+		var r := radius * (pass_i + 1)
+		var best := -1
+		var best_s := INF
+		for i in grid.in_radius(anchor, r):
+			if not grid.walkable(i) or claims.has(i):
+				continue
+			var own := grid.tile_owner[i]
+			var friendly := own >= 0 and allied(own, pid)
+			if friendly and grid.control[i] >= 100.0:
+				continue
+			if level == 1 and own >= 0 and not friendly:
+				continue
+			if level < 3 and _enemy_on(i, pid):
+				continue
+			var s := float(grid.dist(from, i)) + float((i * 7919) % 100) * 0.003
+			if grid.resource[i] == 1:
+				s -= 4.0
+			if own >= 0 and not friendly:
+				s -= 0.5
+			if s < best_s:
+				best_s = s
+				best = i
+		if best >= 0:
+			return best
+	return -1
+
+
+func _enemy_on(hx: int, pid: int) -> bool:
+	for id in hex_units.get(hx, []):
+		var e: Entity = ents.get(id)
+		if e != null and not allied(e.owner_id, pid) and is_visible_to(e, pid):
+			return true
+	return false
+
+
+func _move_to(u: Entity, dest: int) -> void:
+	u.goal = dest
+	var start := u.next_hex if u.next_hex >= 0 else u.hex
+	u.path = grid.find_path(start, dest)
+	u.wait_t = 0.0
+
+
+func _cmd_queue(p: PlayerState, item: String) -> void:
+	var reason := can_build(p, item)
+	if reason != "":
+		message.emit(p.id, reason)
+		return
+	var d := Defs.get_def(item)
+	var q: Dictionary = p.queues[d["cat"]]
+	if d["cat"] == "bld":
+		if q["item"] != "":
+			message.emit(p.id, "Der Bauhof ist beschäftigt")
+			return
+		q["item"] = item
+		q["progress"] = 0.0
+		q["ready"] = false
+	else:
+		var total: int = q["list"].size() + (1 if q["item"] != "" else 0)
+		if total >= 10:
+			message.emit(p.id, "Warteschlange voll")
+			return
+		if q["item"] == "":
+			q["item"] = item
+			q["progress"] = 0.0
+			q["ready"] = false
+		else:
+			q["list"].append(item)
+
+
+func _cmd_cancel(p: PlayerState, item: String) -> void:
+	var d := Defs.get_def(item)
+	if d.is_empty():
+		return
+	var q: Dictionary = p.queues[d["cat"]]
+	var lst: Array = q["list"]
+	var k := lst.rfind(item)
+	if k >= 0:
+		lst.remove_at(k)
+		return
+	if q["item"] == item:
+		p.credits += float(q["progress"])
+		q["item"] = ""
+		q["progress"] = 0.0
+		q["ready"] = false
+		message.emit(p.id, "Abgebrochen")
+
+
+func _cmd_place(p: PlayerState, item: String, hx: int) -> void:
+	var q: Dictionary = p.queues["bld"]
+	if q["item"] != item or not q["ready"]:
+		return
+	var reason := can_place(p, item, hx)
+	if reason != "":
+		message.emit(p.id, reason)
+		return
+	spawn_building(p.id, item, hx)
+	q["item"] = ""
+	q["progress"] = 0.0
+	q["ready"] = false
+
+
+# ---------------------------------------------------------------- Produktion
+
+func _update_counts() -> void:
+	for p in players:
+		p.counts = {}
+	for e in ents.values():
+		if e.kind == "building":
+			var c: Dictionary = players[e.owner_id].counts
+			c[e.type] = c.get(e.type, 0) + 1
+
+
+func _update_queue(p: PlayerState, cat: String, dt: float) -> void:
+	var q: Dictionary = p.queues[cat]
+	if q["item"] == "":
+		var lst: Array = q["list"]
+		if lst.is_empty():
+			return
+		q["item"] = lst.pop_front()
+		q["progress"] = 0.0
+		q["ready"] = false
+	if p.counts.get(Defs.PRODUCER[cat], 0) == 0:
+		return
+	var d := Defs.get_def(q["item"])
+	if q["ready"]:
+		if cat != "bld" and _spawn_produced(p, q["item"]):
+			q["item"] = ""
+			q["progress"] = 0.0
+			q["ready"] = false
+		return
+	var cost := float(d["cost"])
+	var rate := cost / float(d["time"]) * p.speed_mult
+	var spend := minf(minf(rate * dt, cost - float(q["progress"])), p.credits)
+	if spend > 0.0:
+		p.credits -= spend
+		q["progress"] = float(q["progress"]) + spend
+	elif p.credits < 1.0:
+		announce.emit(p.id, "low_funds", -1)
+	if float(q["progress"]) >= cost - 0.01:
+		q["ready"] = true
+		if cat == "bld":
+			message.emit(p.id, String(d["name"]) + " fertig – zum Platzieren anklicken")
+			announce.emit(p.id, "building_ready", -1)
+
+
+func _spawn_produced(p: PlayerState, item: String) -> bool:
+	var d := Defs.get_def(item)
+	var prod: String = Defs.PRODUCER[d["cat"]]
+	var b: Entity = null
+	for e in ents.values():
+		if e.kind == "building" and e.owner_id == p.id and e.type == prod:
+			b = e
+			break
+	if b == null:
+		return false
+	var hx := _free_hex_near(b.hex, int(d["slots"]))
+	if hx < 0:
+		return false
+	var u := spawn_unit(p.id, item, hx, b.pos)
+	var joined := false
+	if p.prod_squad > 0 and float(d["power"]) > 0.0:
+		# Verstärkung: zum Verband laufen und dessen Auto-Modus übernehmen
+		u.squad = p.prod_squad
+		var mate: Entity = null
+		for e in ents.values():
+			if e.kind == "unit" and e.owner_id == p.id and e.squad == p.prod_squad and e.id != u.id:
+				if mate == null or (mate.auto_mode == 0 and e.auto_mode > 0):
+					mate = e
+		if mate != null:
+			joined = true
+			u.order = {"type": "move"}
+			_move_to(u, _distribute([u], mate.hex)[u.id])
+			u.auto_mode = mate.auto_mode
+			u.auto_anchor = mate.auto_anchor
+			u.auto_group = mate.auto_group
+	if not joined:
+		var r: int = p.rally.get(d["cat"], -1)
+		if r >= 0:
+			u.order = {"type": "move"}
+			_move_to(u, _distribute([u], r)[u.id])
+		if p.new_auto > 0 and float(d["power"]) > 0.0:
+			u.auto_mode = p.new_auto
+			u.auto_anchor = r if r >= 0 else hx
+			u.auto_group = p.prod_group
+	message.emit(p.id, String(d["name"]) + " bereit")
+	announce.emit(p.id, "unit_ready", hx)
+	return true
+
+
+func _free_hex_near(center_hex: int, slots: int) -> int:
+	var seen := {center_hex: true}
+	var queue: Array[int] = [center_hex]
+	var head := 0
+	while head < queue.size() and head < 200:
+		var c := queue[head]
+		head += 1
+		if grid.walkable(c) and grid.occ[c] + slots <= Defs.HEX_CAPACITY:
+			return c
+		for nb in grid.nbs[c]:
+			if not seen.has(nb) and grid.terrain_ok(nb):
+				seen[nb] = true
+				queue.append(nb)
+	return -1
+
+
+# ---------------------------------------------------------------- Einheiten
+
+func _rebuild_hex_units() -> void:
+	hex_units.clear()
+	for e in ents.values():
+		if e.kind != "unit":
+			continue
+		if not hex_units.has(e.hex):
+			hex_units[e.hex] = []
+		hex_units[e.hex].append(e.id)
+
+
+func _update_unit(u: Entity, dt: float) -> void:
+	if u.cooldown > 0.0:
+		u.cooldown -= dt
+	var ot: String = u.order.get("type", "")
+	var hold := false
+	var armed := float(u.def["dmg"]) > 0.0
+
+	if ot == "attack":
+		var t: Entity = ents.get(u.order["target"])
+		if t == null or t.dead:
+			u.order = {}
+			u.path.clear()
+			ot = ""
+		elif _in_range(u, t):
+			hold = true
+			_fire(u, t)
+		else:
+			u.repath_t -= dt
+			if u.repath_t <= 0.0:
+				u.repath_t = 1.0
+				_move_to(u, t.hex)
+
+	if armed and ot != "attack":
+		var t := _current_target(u, dt)
+		if t != null:
+			_fire(u, t)
+			if ot == "" or ot == "amove":
+				hold = true
+
+	if ot == "deploy" and u.next_hex < 0 and u.path.is_empty():
+		_deploy(u)
+		return
+
+	_advance(u, dt, not hold)
+
+	if (ot == "move" or ot == "amove") and u.next_hex < 0 and u.path.is_empty():
+		u.order = {}
+
+
+func _advance(u: Entity, dt: float, allow_step: bool) -> void:
+	var slots := int(u.def["slots"])
+	if u.next_hex < 0 and allow_step and not u.path.is_empty():
+		var nh: int = u.path[0]
+		if not grid.walkable(nh):
+			u.path = grid.find_path(u.hex, u.goal)
+			return
+		if grid.occ[nh] + slots <= Defs.HEX_CAPACITY:
+			grid.occ[nh] += slots
+			u.next_hex = nh
+			u.path.pop_front()
+			u.wait_t = 0.0
+			u.settled = false
+		else:
+			u.wait_t += dt
+			if u.wait_t > 0.8:
+				u.wait_t = 0.0
+				if u.path.size() == 1:
+					var alt := _free_hex_near(nh, slots)
+					if alt >= 0 and alt != u.hex:
+						u.goal = alt
+						u.path = grid.find_path(u.hex, alt)
+					else:
+						u.path.clear()
+				else:
+					u.path = grid.find_path(u.hex, u.goal, nh)
+
+	var speed := float(u.def["speed"]) * Defs.HEX_W
+	if u.next_hex >= 0:
+		var tp := grid.center(u.next_hex)
+		speed *= grid.speed_factor(u.next_hex)
+		var to := Vector3(tp.x - u.pos.x, 0.0, tp.z - u.pos.z)
+		var d := to.length()
+		var st := speed * dt
+		if d <= st:
+			u.pos = tp
+			grid.occ[u.hex] -= slots
+			u.hex = u.next_hex
+			u.next_hex = -1
+		else:
+			u.pos += to / d * st
+			u.facing = atan2(to.x, to.z)
+			var mid := grid.pick(u.pos.x, u.pos.z)
+			if mid >= 0:
+				u.pos.y = lerpf(u.pos.y, grid.top_y(mid), 0.3)
+	else:
+		if not u.settled:
+			u.slot = _pick_slot(u)
+			u.settled = true
+		var c := grid.center(u.hex)
+		var tp2 := Vector3(c.x + u.slot.x, c.y, c.z + u.slot.y)
+		var to2 := Vector3(tp2.x - u.pos.x, 0.0, tp2.z - u.pos.z)
+		var d2 := to2.length()
+		if d2 > 0.01:
+			var st2 := speed * 0.6 * dt
+			if d2 <= st2:
+				u.pos = tp2
+			else:
+				u.pos += to2 / d2 * st2
+				u.facing = atan2(to2.x, to2.z)
+		u.pos.y = lerpf(u.pos.y, c.y, 0.3)
+
+
+func _pick_slot(u: Entity) -> Vector2:
+	var others: Array = []
+	var ids: Array = hex_units.get(u.hex, [])
+	for id in ids:
+		if id == u.id:
+			continue
+		var o: Entity = ents.get(id)
+		if o != null and o.settled and o.hex == u.hex and o.next_hex < 0:
+			others.append(o.slot)
+	var cands: Array = _inf_slots if u.is_infantry() else _veh_slots
+	var best: Vector2 = cands[0]
+	var best_d := -1.0
+	for c in cands:
+		var md := 10.0
+		for s in others:
+			md = minf(md, c.distance_to(s))
+		if md > best_d + 0.001:
+			best_d = md
+			best = c
+	return best
+
+
+func _deploy(u: Entity) -> void:
+	var hx := u.hex
+	var slots := int(u.def["slots"])
+	u.order = {}
+	if grid.building[hx] != 0 or not grid.terrain_ok(hx) or grid.resource[hx] == 1 or grid.occ[hx] > slots:
+		message.emit(u.owner_id, "Hier kann kein Bauhof aufgebaut werden (Feld muss frei sein)")
+		return
+	grid.occ[hx] -= slots
+	u.dead = true
+	ents.erase(u.id)
+	spawn_building(u.owner_id, "bauhof", hx)
+	for j in grid.nbs[hx]:
+		if grid.terrain_ok(j) and grid.tile_owner[j] < 0:
+			grid.tile_owner[j] = u.owner_id
+			grid.control[j] = 100.0
+			grid.capturer[j] = -1
+	message.emit(u.owner_id, "Bauhof aufgebaut")
+	announce.emit(u.owner_id, "mcv_deployed", hx)
+
+
+# ---------------------------------------------------------------- Kampf
+
+func _effective_range(src: Entity, t: Entity) -> int:
+	var r := int(src.def.get("range", 0))
+	if grid.height[src.hex] > grid.height[t.hex]:
+		r += 1
+	return r
+
+
+func _in_range(src: Entity, t: Entity) -> bool:
+	return grid.dist(src.hex, t.hex) <= _effective_range(src, t)
+
+
+func _current_target(src: Entity, dt: float) -> Entity:
+	var cur: Entity = null
+	if src.target_id != 0:
+		cur = ents.get(src.target_id)
+		if cur == null or cur.dead or not _in_range(src, cur) or not is_visible_to(cur, src.owner_id):
+			cur = null
+			src.target_id = 0
+	src.scan_t -= dt
+	if cur == null and src.scan_t <= 0.0:
+		src.scan_t = 0.3
+		cur = _find_target(src)
+		src.target_id = cur.id if cur != null else 0
+	return cur
+
+
+func _find_target(src: Entity) -> Entity:
+	var r := int(src.def.get("range", 0)) + 1
+	var best: Entity = null
+	var best_s := INF
+	for j in grid.in_radius(src.hex, r):
+		var ids: Array = hex_units.get(j, [])
+		for id in ids:
+			var t: Entity = ents.get(id)
+			if t == null or t.dead or allied(t.owner_id, src.owner_id):
+				continue
+			if not _in_range(src, t) or not is_visible_to(t, src.owner_id):
+				continue
+			var s := grid.dist(src.hex, j) + t.hp / t.max_hp * 0.5
+			if s < best_s:
+				best_s = s
+				best = t
+		var b := building_at(j)
+		if b != null and not allied(b.owner_id, src.owner_id) and _in_range(src, b):
+			var s2 := grid.dist(src.hex, j) + 2.0
+			if s2 < best_s:
+				best_s = s2
+				best = b
+	return best
+
+
+func _fire(src: Entity, t: Entity) -> void:
+	src.aim = atan2(t.pos.x - src.pos.x, t.pos.z - src.pos.z)
+	if src.is_infantry():
+		src.facing = src.aim
+	if src.cooldown > 0.0:
+		return
+	src.cooldown = float(src.def["rof"])
+	var armor := "bld" if t.kind == "building" else String(t.def["armor"])
+	var dmg := float(src.def["dmg"]) * float(src.def["vs"].get(armor, 1.0))
+	if armor == "inf" and grid.terrain[t.hex] == Defs.T_FOREST:
+		dmg *= 0.7
+	var up := Vector3(0, 0.6 if src.kind == "building" else 0.2, 0)
+	events.append({"t": "shot", "a": src.pos + up, "b": t.pos + Vector3(0, 0.2, 0),
+		"w": src.def["weapon"], "h": t.hex, "h0": src.hex})
+	_damage(t, dmg, src)
+
+
+func _damage(t: Entity, dmg: float, src: Entity) -> void:
+	t.hp -= dmg
+	if t.kind == "building":
+		var last: float = _alarm_t.get(t.owner_id, -100.0)
+		if time - last > 10.0:
+			_alarm_t[t.owner_id] = time
+			message.emit(t.owner_id, "Unsere Basis wird angegriffen!")
+			announce.emit(t.owner_id, "base_attack", t.hex)
+	elif t.order.is_empty() and float(t.def["dmg"]) > 0.0 and not _in_range(t, src) and src.kind == "unit":
+		t.order = {"type": "attack", "target": src.id}
+		t.repath_t = 0.0
+	if t.hp <= 0.0:
+		_kill(t)
+
+
+func _update_building(b: Entity, dt: float) -> void:
+	if float(b.def.get("dmg", 0.0)) <= 0.0:
+		return
+	if b.cooldown > 0.0:
+		b.cooldown -= dt
+	var t := _current_target(b, dt)
+	if t != null:
+		_fire(b, t)
+
+
+# ---------------------------------------------------------------- Eroberung
+
+func _update_capture(dt: float) -> void:
+	for hx in hex_units.keys():
+		if grid.building[hx] != 0 or not grid.terrain_ok(hx):
+			continue
+		var power := {}
+		for id in hex_units[hx]:
+			var u: Entity = ents.get(id)
+			if u == null or u.dead or u.hex != hx:
+				continue
+			power[u.owner_id] = power.get(u.owner_id, 0.0) + float(u.def["power"]) * u.hp / u.max_hp
+		# Verbündete addieren ihre Kraft; das Feld geht an den Stärksten im führenden Team
+		var tpow := {}
+		for pid in power.keys():
+			var tm: int = players[pid].team
+			tpow[tm] = tpow.get(tm, 0.0) + power[pid]
+		var top_team := -1
+		var top_v := 0.0
+		var second_v := 0.0
+		for tm in tpow.keys():
+			var v: float = tpow[tm]
+			if v > top_v:
+				second_v = top_v
+				top_v = v
+				top_team = tm
+			elif v > second_v:
+				second_v = v
+		if top_team < 0 or top_v - second_v <= 0.001:
+			continue
+		var top := -1
+		var best_p := 0.0
+		for pid in power.keys():
+			if players[pid].team == top_team and power[pid] > best_p:
+				best_p = power[pid]
+				top = pid
+		var rate := minf(Defs.CAPTURE_MAX, Defs.CAPTURE_BASE + Defs.CAPTURE_PER_POWER * (top_v - second_v)) * dt
+		var own := grid.tile_owner[hx]
+		if own >= 0 and players[own].team == top_team:
+			grid.control[hx] = minf(100.0, grid.control[hx] + rate)
+		elif own >= 0:
+			grid.control[hx] -= rate
+			if grid.control[hx] <= 0.0:
+				grid.tile_owner[hx] = -1
+				grid.control[hx] = 0.0
+				grid.capturer[hx] = -1
+				announce.emit(own, "resource_lost" if grid.resource[hx] == 1 else "tile_lost", hx)
+		else:
+			var cap := grid.capturer[hx]
+			if cap >= 0 and players[cap].team == top_team:
+				grid.control[hx] += rate
+				if grid.control[hx] >= 100.0:
+					grid.tile_owner[hx] = top
+					grid.control[hx] = 100.0
+					grid.capturer[hx] = -1
+					announce.emit(top, "resource_captured" if grid.resource[hx] == 1 else "tile_captured", hx)
+			else:
+				grid.control[hx] -= rate
+				if grid.control[hx] <= 0.0:
+					grid.control[hx] = 0.0
+					grid.capturer[hx] = top
+
+
+# ---------------------------------------------------------------- Statistik, Sicht, Sieg
+
+func _update_stats() -> void:
+	for p in players:
+		p.tiles = 0
+		p.res_tiles = 0
+	for i in grid.n:
+		var o := grid.tile_owner[i]
+		if o >= 0:
+			players[o].tiles += 1
+			if grid.resource[i] == 1:
+				players[o].res_tiles += 1
+	var has := {}
+	for e in ents.values():
+		has[e.owner_id] = true
+	var alive: Array = []
+	for p in players:
+		p.income = (p.tiles * Defs.INCOME_TILE + p.res_tiles * Defs.INCOME_RESOURCE) * p.income_mult
+		p.percent = 100.0 * p.tiles / walkable_total
+		if p.alive and not p.left and not has.has(p.id):
+			p.alive = false
+			message.emit(-1, p.pname + " wurde vernichtet")
+			announce.emit(-1, "player_defeated", -1)
+		if p.alive:
+			alive.append(p)
+	if not running:
+		return
+	# Sieg pro Team: Felder aller Teammitglieder zählen zusammen (auch ausgeschiedener)
+	var tperc := {}
+	for p in players:
+		tperc[p.team] = tperc.get(p.team, 0.0) + p.percent
+	var alive_teams := {}
+	for p in alive:
+		alive_teams[p.team] = true
+	for tm in alive_teams.keys():
+		if tperc[tm] >= win_percent:
+			_end(tm)
+			return
+	if alive_teams.size() == 1:
+		_end(alive_teams.keys()[0])
+	elif alive_teams.is_empty():
+		_end(-1)
+
+
+## Prozentanteil eines Teams an der Karte
+func team_percent(team: int) -> float:
+	var t := 0.0
+	for p in players:
+		if p.team == team:
+			t += p.percent
+	return t
+
+
+## Spieler hat das Mehrspieler-Spiel verlassen: scheidet aus, seine Einheiten bleiben stehen
+## (verteidigen sich aber weiter), seine Felder zählen weiter für das Team.
+func player_left(pid: int) -> void:
+	if pid < 0 or pid >= players.size():
+		return
+	var p: PlayerState = players[pid]
+	if p.left:
+		return
+	p.left = true
+	p.alive = false
+	for cat in ["bld", "inf", "veh"]:
+		p.queues[cat] = {"item": "", "progress": 0.0, "ready": false, "list": []}
+	for e in ents.values():
+		if e.owner_id == pid and e.kind == "unit":
+			e.auto_mode = 0
+			e.order = {}
+			e.path.clear()
+	message.emit(-1, p.pname + " hat das Spiel verlassen")
+	_update_stats()
+
+
+func _end(team: int) -> void:
+	running = false
+	winner = team
+	game_over.emit(team)
+
+
+## Sicht wird pro Team berechnet: Verbündete sehen, was die anderen sehen.
+func _update_visibility() -> void:
+	var team_rep := {}   # Team -> erster menschlicher Spieler, in dessen Sicht gerechnet wird
+	for p in players:
+		if p.is_ai:
+			continue
+		if not team_rep.has(p.team):
+			team_rep[p.team] = p
+			p.clear_visible()
+	if team_rep.is_empty():
+		return
+	for e in ents.values():
+		var rep: PlayerState = team_rep.get(players[e.owner_id].team)
+		if rep == null:
+			continue
+		var s := int(e.def.get("sight", 3)) + int(grid.height[e.hex])
+		for j in grid.in_radius(e.hex, s):
+			rep.reveal(j, 1)
+		for j in grid.in_radius(e.hex, 1):
+			rep.reveal(j, 2)
+	for p in players:
+		if p.is_ai:
+			continue
+		var rep: PlayerState = team_rep[p.team]
+		if rep != p:
+			p.visible = rep.visible.duplicate()
+			p.explored = rep.explored.duplicate()

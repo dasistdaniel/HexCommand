@@ -1,0 +1,118 @@
+# HexConquer
+
+Echtzeit-Strategie in Godot 4 auf einem Hexfeld-Raster. Ziel: einen eingestellten Anteil der Karte erobern und halten.
+
+## Starten
+
+```bash
+godot --path /home/daniel/HexConquer
+```
+
+Oder das Projekt im Godot-Editor öffnen und F5 drücken.
+
+## Mehrspieler
+
+Im Startmenü auf **Mehrspieler (LAN / Internet)**.
+
+- **LAN:** Einer klickt „LAN-Spiel eröffnen“, die anderen sehen das Spiel in der Liste und treten per Doppelklick bei. Mit aktiver Firewall (ufw) auf allen beteiligten Rechnern die UDP-Ports 7777–7789 fürs Heimnetz freigeben: `sudo ufw allow from 192.168.178.0/24 to any port 7777:7789 proto udp`. Spiele auf dem eigenen Rechner erscheinen auch ohne Freigabe.
+- **Internet:** Auf dem VPS läuft ein eigener Spielserver (siehe unten). Alle tragen dessen Adresse ein (`server.example.de` oder `1.2.3.4:7777`) und klicken „Verbinden“. Niemand braucht eine Portweiterleitung.
+- **Lobby:** bis zu 4 Plätze, Menschen oder KI. Jeder wählt Farbe, Fraktion und Team, der Spielleiter (★, wer zuerst da war) fügt KI hinzu, wählt Karte und Siegziel und startet, sobald alle „Bereit“ sind. Chat in der Lobby und im Spiel (Enter).
+- **Teams:** gleiche Teamnummer = verbündet. Verbündete sehen gemeinsam, ihre Eroberungskraft auf einem Feld zählt zusammen (das Feld bekommt der Stärkste), man darf auf Feldern von Verbündeten bauen und der Kartenanteil des Teams zählt für den Sieg. „allein“ = jeder gegen jeden.
+- **Verbindung weg / Spiel verlassen:** Der Spieler scheidet aus, seine Einheiten bleiben stehen und wehren sich, seine Felder zählen weiter für sein Team.
+- Der Server rechnet das Spiel, die Spieler schicken nur Befehle und bekommen 10× pro Sekunde den Stand, den ihr Team sieht (etwa 30–40 KB/s pro Spieler). Pause gibt es nur im Einzelspiel.
+
+### Spielserver auf dem VPS (Docker)
+
+Projektordner auf den VPS kopieren (`project.godot`, `scenes/`, `scripts/`, `Dockerfile`, `docker-compose.yml` genügen), dann:
+
+```bash
+docker compose up -d --build
+```
+
+Name und Port stehen in `docker-compose.yml` (`HEX_NAME`, `HEX_PORT`). In der Firewall des VPS UDP-Port 7777 freigeben. Logs: `docker compose logs -f`. Nach Änderungen am Spielcode den Server neu bauen: Server und Spieler müssen denselben Stand haben (sonst „Andere Spielversion“, wenn sich `NetProto.VERSION` geändert hat, oder seltsames Verhalten).
+
+Ohne Docker, z. B. zum Testen auf dem eigenen Rechner:
+
+```bash
+godot --headless --path /home/daniel/HexConquer -- --server --port=7777 --name="Mein Server"
+```
+
+## Spiel an Freunde weitergeben (Windows / macOS)
+
+```bash
+cd /home/daniel/HexConquer
+godot --headless --path . --export-release "Windows" build/windows/HexConquer.exe
+godot --headless --path . --export-release "macOS" build/macos/HexConquer-macOS.zip
+```
+
+Die Windows-Datei in eine Zip packen (`build/HexConquer-Windows.zip`) und zusammen mit `build/macos/HexConquer-macOS.zip` verschicken. Die Builds sind nicht signiert:
+
+- **Windows:** Beim ersten Start warnt SmartScreen → „Weitere Informationen“ → „Trotzdem ausführen“. Beim LAN-Spiel fragt die Windows-Firewall nach, ob das Spiel ins Netz darf → erlauben.
+- **macOS:** Zip entpacken, `HexConquer.app` in „Programme“ ziehen, dann **Rechtsklick → Öffnen** (zweimal bestätigen). Klappt das nicht: Terminal, `xattr -cr /Applications/HexConquer.app`.
+
+Alle müssen denselben Stand haben wie der Server: nach Änderungen neu exportieren und den VPS-Server neu bauen.
+
+## Regeln (Prototyp)
+
+- **Eroberung:** Einheiten auf einem Feld nehmen es ein. Es zählt die Eroberungskraft (Kraft × verbleibende Lebenspunkte). Die stärkste Seite bewegt die Kontrolle, umso schneller, je größer ihr Vorsprung ist. Gegnerische Felder fallen zuerst auf neutral, dann gehören sie dir.
+- **Platz:** 20 Punkte pro Feld. Infanterie belegt 1 Punkt, Buggy 4, Panzer und Baufahrzeug 5.
+- **Einkommen:** jedes eigene Feld 0,15 $/s, Rohstofffelder (Kristalle) 3 $/s.
+- **Bauen:** nur auf eigenen, voll eroberten Feldern im Umkreis von 4 Feldern um einen Bauhof. Gebäude halten ihr Feld.
+- **Gelände:** Wald verlangsamt, gibt Infanterie Deckung und verbirgt Einheiten (nur aus der Nähe sichtbar). Hügel: +1 Reichweite gegen tiefer stehende Ziele und mehr Sicht. Berge und Wasser sind nicht begehbar.
+- **Auto-Erobern:** Eine markierte Gruppe teilt sich in Trupps (bis 5), die jeweils ein Feld gemeinsam einnehmen und dann weiterziehen; Rohstofffelder zuerst. Ein normaler Bewegungs- oder Stoppbefehl schaltet die Automatik ab. Farbpunkt über der Einheit zeigt die Stufe.
+  - *Defensiv* (grün): nur freie neutrale Felder im Umkreis von 3 Feldern um den Befehlsort.
+  - *Offensiv* (gelb): auch gegnerische Felder ohne gegnerische Einheiten, Umkreis 6 (wird erweitert, wenn nichts mehr da ist).
+  - *Aggressiv* (rot): auch von Gegnern besetzte Felder, Umkreis 10, kämpft sich durch.
+  - **Neue Einheiten** (Seitenleiste): frisch produzierte Einheiten starten im gewählten Modus (Standard: Offensiv), ab Sammelpunkt bzw. Fabrik.
+- **Verbände:** bis zu 9, unten als Leiste mit Anzahl, Zusammensetzung, Lebenspunkten und Auto-Modus (Farbe). Mit „Verstärkung für Verband“ (Seitenleiste oder Rechtsklick auf den Verband) treten neue Einheiten dem Verband bei, laufen zu ihm und übernehmen seinen Auto-Modus.
+- **Audio:** alle Töne und die Musik werden im Code erzeugt (`scripts/sfx_synth.gd`). Ansagen kommen aus `assets/voice/<key>.wav` (erzeugt mit `tools/make_voice.sh`: Piper mit der Stimme „Thorsten“ aus `~/.local/share/piper/`, falls vorhanden, sonst espeak-ng). Fehlt eine Datei, wird die Sprachausgabe des Systems genutzt, sonst ein Signalton.
+- **Sieg:** Zielanteil der begehbaren Felder halten oder alle Gegner vernichten.
+
+## Steuerung
+
+| Eingabe | Aktion |
+|---|---|
+| Linksklick / Ziehen | Auswählen |
+| Doppelklick | Alle sichtbaren Einheiten gleichen Typs |
+| Rechtsklick | Bewegen bzw. Angreifen |
+| Rechtsklick mit Kaserne/Fabrik | Sammelpunkt |
+| G (oder Knöpfe in der Seitenleiste) | Auto-Erobern für die Auswahl: Aus → Defensiv → Offensiv → Aggressiv |
+| F, dann Linksklick | Angriffsbewegung |
+| X | Stopp |
+| B | Baufahrzeug zum Bauhof aufbauen |
+| Mittlere Maustaste ziehen, WASD / Pfeile / Bildschirmrand | Kamera schwenken |
+| Q / E, Shift + mittlere Maustaste | Drehen / Neigen |
+| Minikarte: Linksklick/Ziehen, Rechtsklick | Kamera dorthin / Auswahl dorthin schicken |
+| Mausrad | Zoom |
+| Strg+1–9 | Auswahl als Verband speichern (Einheiten verlassen ihren alten Verband) |
+| Strg+Shift+1–9 | Auswahl zum Verband hinzufügen (Verbände zusammenlegen) |
+| 1–9 (zweimal: hinspringen), Shift+1–9 | Verband wählen / zur Auswahl hinzufügen |
+| Verbandsleiste unten: Klick / Doppelklick / Rechtsklick | wählen / hinspringen / Verstärkung hierhin (★) |
+| M | Musik an/aus |
+| H | Zur Basis |
+| P | Pause |
+
+Baumenü: Linksklick = in Auftrag geben bzw. fertiges Gebäude platzieren, Rechtsklick = abbrechen (Geld zurück).
+
+## Aufbau
+
+| Datei | Inhalt |
+|---|---|
+| `scripts/defs.gd` | Alle Spielwerte (Einheiten, Gebäude, Balance) |
+| `scripts/hex_grid.gd` | Hex-Geometrie, Feldzustand, Wegfindung (AStar2D) |
+| `scripts/map_gen.gd` | Kartengenerator (punktsymmetrisch, fair) |
+| `scripts/game_state.gd` | Simulation; alle Aktionen laufen über `submit_command()` |
+| `scripts/ai_player.gd` | KI, nutzt dieselben Befehle wie der Spieler |
+| `scripts/net_server.gd`, `net_client.gd`, `net_proto.gd` | Spielserver (Lobby + Simulation), Client, Nachrichten und Snapshots |
+| `scripts/lobby_ui.gd` | Mehrspieler-Menü, LAN-Suche, Lobby mit Chat |
+| `scripts/world_view.gd` | 3D-Darstellung, Platzhalter-Modelle |
+| `scripts/camera_rig.gd`, `input_controller.gd`, `hud.gd` | Kamera, Eingabe, Oberfläche |
+| `tools/sim_test.gd` | KI gegen KI ohne Grafik, gibt den Spielverlauf aus |
+
+KI-gegen-KI-Test:
+
+```bash
+godot --headless --path /home/daniel/HexConquer --script res://tools/sim_test.gd
+```
+
+Weitere Tests: `tools/team_test.gd` (2 gegen 2), `tools/net_test.gd` (Server und zwei Clients in einem Prozess). Zum Ausprobieren mit Grafik: `godot --path /home/daniel/HexConquer -- --mp-autostart` eröffnet ein LAN-Spiel gegen die KI und startet es sofort.

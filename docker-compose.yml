@@ -1,0 +1,14 @@
+# Spielserver auf dem VPS:  docker compose up -d --build
+# Logs:                     docker compose logs -f
+# Spieler verbinden sich im Spiel unter „Mehrspieler“ mit <Server-Adresse>:2612
+services:
+  hexconquer:
+    build: .
+    image: hexconquer-server
+    container_name: hexconquer
+    restart: unless-stopped
+    environment:
+      HEX_NAME: "HexCommand"
+      HEX_PORT: "2612"
+    ports:
+      - "2612:2612/udp"

@@ -1,0 +1,427 @@
+class_name LobbyUI
+extends ColorRect
+## Mehrspieler-Menü (Name, Server-Adresse, LAN-Suche, LAN-Spiel eröffnen) und Lobby
+## (Plätze mit Farbe/Fraktion/Team, KI, Einstellungen, Bereit, Start, Chat).
+
+const SETTINGS_FILE := "user://settings.cfg"
+
+var main: Node
+var hud: Hud
+var client: NetClient
+var page := ""
+var body: VBoxContainer
+var status: Label
+# Menü
+var name_edit: LineEdit
+var addr_edit: LineEdit
+var lan_list: ItemList
+var _lan: Dictionary = {}      # "ip:port" -> {info, t}
+var _udp: PacketPeerUDP
+var _ask_t := 0.0
+# Lobby
+var slots_grid: GridContainer
+var settings_box: HBoxContainer
+var ready_btn: Button
+var ai_btn: Button
+var start_btn: Button
+var chat_log: RichTextLabel
+var chat_edit: LineEdit
+var title_label: Label
+
+
+func _ready() -> void:
+	color = Color(0.05, 0.07, 0.09, 0.9)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+	var panel := PanelContainer.new()
+	center.add_child(panel)
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 22)
+	panel.add_child(margin)
+	body = VBoxContainer.new()
+	body.add_theme_constant_override("separation", 10)
+	body.custom_minimum_size = Vector2(720, 0)
+	margin.add_child(body)
+
+
+func _exit_tree() -> void:
+	if _udp != null:
+		_udp.close()
+
+
+func _clear() -> void:
+	for c in body.get_children():
+		body.remove_child(c)
+		c.queue_free()
+
+
+func _title(text: String) -> Label:
+	var t := Label.new()
+	t.text = text
+	t.add_theme_font_size_override("font_size", 30)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	body.add_child(t)
+	return t
+
+
+# ---------------------------------------------------------------- Mehrspieler-Menü
+
+func show_connect(msg: String = "") -> void:
+	page = "connect"
+	_clear()
+	_title("Mehrspieler")
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_FILE)
+	var g := GridContainer.new()
+	g.columns = 3
+	g.add_theme_constant_override("h_separation", 10)
+	body.add_child(g)
+	var l1 := Label.new()
+	l1.text = "Dein Name"
+	g.add_child(l1)
+	name_edit = LineEdit.new()
+	name_edit.max_length = 16
+	name_edit.text = cfg.get_value("mp", "name", OS.get_environment("USER").capitalize())
+	name_edit.custom_minimum_size = Vector2(300, 0)
+	g.add_child(name_edit)
+	g.add_child(Control.new())
+	var l2 := Label.new()
+	l2.text = "Server"
+	g.add_child(l2)
+	addr_edit = LineEdit.new()
+	addr_edit.placeholder_text = "IP oder Name, z. B. spiel.example.de:7777"
+	addr_edit.text = cfg.get_value("mp", "server", "")
+	if addr_edit.text == "":
+		addr_edit.text = NetProto.DEFAULT_SERVER
+	addr_edit.text_submitted.connect(func(_t): _on_connect())
+	g.add_child(addr_edit)
+	var cb := Button.new()
+	cb.text = "Verbinden"
+	cb.pressed.connect(_on_connect)
+	g.add_child(cb)
+
+	var host := Button.new()
+	host.text = "LAN-Spiel eröffnen (dieser Rechner ist Server)"
+	host.custom_minimum_size = Vector2(0, 40)
+	host.pressed.connect(_on_host)
+	body.add_child(host)
+
+	var ll := Label.new()
+	ll.text = "Spiele im lokalen Netz (Doppelklick zum Beitreten):"
+	body.add_child(ll)
+	lan_list = ItemList.new()
+	lan_list.custom_minimum_size = Vector2(0, 140)
+	lan_list.item_activated.connect(_on_lan_join)
+	body.add_child(lan_list)
+
+	status = Label.new()
+	status.text = msg
+	status.add_theme_color_override("font_color", Color(1, 0.6, 0.4))
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(status)
+	var back := Button.new()
+	back.text = "Zurück"
+	back.pressed.connect(func():
+		main.mp_leave()
+		hud.show_menu()
+		queue_free())
+	body.add_child(back)
+
+	if _udp == null:
+		_udp = PacketPeerUDP.new()
+		_udp.set_broadcast_enabled(true)
+		# feste Antwort-Ports 7780–7789, damit eine Firewall-Regel genügt (ufw allow 7777:7789/udp)
+		var bound := false
+		for pt in range(7780, 7790):
+			if _udp.bind(pt) == OK:
+				bound = true
+				break
+		if not bound:
+			_udp.bind(40000 + randi() % 20000)
+	_ask_t = 0.0
+
+
+func _save() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_FILE)
+	cfg.set_value("mp", "name", name_edit.text.strip_edges())
+	cfg.set_value("mp", "server", addr_edit.text.strip_edges())
+	cfg.save(SETTINGS_FILE)
+
+
+func _player_name() -> String:
+	var n := name_edit.text.strip_edges()
+	return n if n != "" else "Spieler"
+
+
+func _on_connect() -> void:
+	var a := addr_edit.text.strip_edges()
+	if a == "":
+		status.text = "Bitte eine Server-Adresse eingeben"
+		return
+	var host := a
+	var port := NetProto.PORT
+	var k := a.rfind(":")
+	if k > 0 and a.substr(k + 1).is_valid_int():
+		host = a.substr(0, k)
+		port = int(a.substr(k + 1))
+	_save()
+	_join(host, port)
+
+
+func _on_host() -> void:
+	_save()
+	var err: Error = main.mp_host(_player_name())
+	if err != OK:
+		status.text = "Server konnte nicht starten (Port %d belegt?): %s" % [NetProto.PORT, error_string(err)]
+
+
+func _on_lan_join(idx: int) -> void:
+	var key: String = lan_list.get_item_metadata(idx)
+	var k := key.rfind(":")
+	_save()
+	_join(key.substr(0, k), int(key.substr(k + 1)))
+
+
+func _join(host: String, port: int) -> void:
+	status.text = "Verbinde mit %s:%d …" % [host, port]
+	var err: Error = main.mp_connect(host, port, _player_name())
+	if err != OK:
+		status.text = "Verbindung fehlgeschlagen: %s" % error_string(err)
+
+
+func _process(delta: float) -> void:
+	if page != "connect" or _udp == null:
+		return
+	_ask_t -= delta
+	if _ask_t <= 0.0:
+		_ask_t = 1.0
+		# ins LAN rufen und zusätzlich direkt beim eigenen Rechner nachfragen
+		for dest in ["255.255.255.255", "127.0.0.1"]:
+			_udp.set_dest_address(dest, NetProto.DISCOVERY_PORT)
+			_udp.put_packet(NetProto.DISCOVERY_ASK.to_utf8_buffer())
+		var now := Time.get_ticks_msec()
+		for key in _lan.keys():
+			if now - int(_lan[key]["t"]) > 3500:
+				_lan.erase(key)
+		_refresh_lan()
+	while _udp.get_available_packet_count() > 0:
+		var pkt := _udp.get_packet()
+		var ip := _udp.get_packet_ip()
+		var info = bytes_to_var(pkt)
+		if info is Dictionary and info.has("port"):
+			var key := "%s:%d" % [ip, int(info["port"])]
+			var fresh := not _lan.has(key)
+			_lan[key] = {"info": info, "t": Time.get_ticks_msec()}
+			if fresh:
+				_refresh_lan()
+
+
+func _refresh_lan() -> void:
+	if lan_list == null:
+		return
+	var sel := lan_list.get_selected_items()
+	var sel_key: String = lan_list.get_item_metadata(sel[0]) if not sel.is_empty() else ""
+	lan_list.clear()
+	for key in _lan.keys():
+		var i: Dictionary = _lan[key]["info"]
+		var st := "läuft" if i.get("state", "") == "game" else "Lobby"
+		if int(i.get("version", 0)) != NetProto.VERSION:
+			st = "andere Version"
+		var where: String = "dieser Rechner" if key.begins_with("127.") else key
+		var idx := lan_list.add_item("%s   –   %d/%d Spieler   –   %s   (%s)" % [i.get("name", "?"), int(i.get("players", 0)), int(i.get("max", 4)), st, where])
+		lan_list.set_item_metadata(idx, key)
+		if key == sel_key:
+			lan_list.select(idx)
+
+
+# ---------------------------------------------------------------- Lobby
+
+func show_lobby() -> void:
+	page = "lobby"
+	_clear()
+	title_label = _title("Lobby")
+	var info := Label.new()
+	info.text = "Verbunden mit %s" % client.address
+	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	info.modulate = Color(0.75, 0.8, 0.85)
+	body.add_child(info)
+
+	slots_grid = GridContainer.new()
+	slots_grid.columns = 6
+	slots_grid.add_theme_constant_override("h_separation", 10)
+	slots_grid.add_theme_constant_override("v_separation", 6)
+	body.add_child(slots_grid)
+	settings_box = HBoxContainer.new()
+	settings_box.add_theme_constant_override("separation", 10)
+	body.add_child(settings_box)
+
+	var btns := HBoxContainer.new()
+	btns.add_theme_constant_override("separation", 10)
+	body.add_child(btns)
+	ready_btn = Button.new()
+	ready_btn.text = "Bereit"
+	ready_btn.toggle_mode = true
+	ready_btn.custom_minimum_size = Vector2(140, 38)
+	ready_btn.toggled.connect(func(on: bool): client.send("ready", {"v": on}))
+	btns.add_child(ready_btn)
+	ai_btn = Button.new()
+	ai_btn.text = "KI hinzufügen"
+	ai_btn.pressed.connect(func(): client.send("add_ai"))
+	btns.add_child(ai_btn)
+	start_btn = Button.new()
+	start_btn.text = "Spiel starten"
+	start_btn.custom_minimum_size = Vector2(160, 38)
+	start_btn.pressed.connect(func(): client.send("start"))
+	btns.add_child(start_btn)
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btns.add_child(sp)
+	var leave := Button.new()
+	leave.text = "Verlassen"
+	leave.pressed.connect(func():
+		main.mp_leave()
+		show_connect())
+	btns.add_child(leave)
+
+	chat_log = RichTextLabel.new()
+	chat_log.custom_minimum_size = Vector2(0, 150)
+	chat_log.scroll_following = true
+	chat_log.bbcode_enabled = true
+	body.add_child(chat_log)
+	chat_edit = LineEdit.new()
+	chat_edit.placeholder_text = "Nachricht schreiben, Enter zum Senden"
+	chat_edit.max_length = 200
+	chat_edit.text_submitted.connect(func(t: String):
+		if t.strip_edges() != "":
+			client.send("chat", t)
+		chat_edit.clear())
+	body.add_child(chat_edit)
+	_on_lobby(client.lobby)
+
+
+func add_chat(nm: String, text: String, col: Color) -> void:
+	if chat_log == null or not is_instance_valid(chat_log):
+		return
+	var safe := text.replace("[", "[lb]")
+	if nm == "":
+		chat_log.append_text("[i][color=#%s]%s[/color][/i]\n" % [col.to_html(false), safe])
+	else:
+		chat_log.append_text("[color=#%s]%s:[/color] %s\n" % [col.to_html(false), nm.replace("[", "[lb]"), safe])
+
+
+func _on_lobby(lb: Dictionary) -> void:
+	if page != "lobby" or lb.is_empty():
+		return
+	var admin := client.is_admin()
+	title_label.text = "Lobby: %s%s" % [lb.get("name", ""), "  (Spiel läuft noch)" if lb.get("state", "") == "game" else ""]
+	for c in slots_grid.get_children():
+		slots_grid.remove_child(c)
+		c.queue_free()
+	for h in ["Spieler", "Farbe", "Fraktion", "Team", "Status", ""]:
+		var l := Label.new()
+		l.text = h
+		l.modulate = Color(0.7, 0.75, 0.8)
+		slots_grid.add_child(l)
+	var slots: Array = lb.get("slots", [])
+	var used := {}
+	for s in slots:
+		used[int(s["color"])] = true
+	var me_ready := false
+	for k in slots.size():
+		var s: Dictionary = slots[k]
+		var mine: bool = s["peer"] == client.my_id
+		var editable: bool = mine or (s["ai"] and admin)
+		var nl := Label.new()
+		nl.text = String(s["name"]) + ("  (du)" if mine else "") + ("  ★" if s["peer"] == lb.get("admin", -1) else "")
+		nl.add_theme_color_override("font_color", Defs.COLORS[int(s["color"])].lightened(0.25))
+		nl.custom_minimum_size = Vector2(170, 0)
+		slots_grid.add_child(nl)
+		_slot_opt(k, "color", Defs.COLOR_NAMES, int(s["color"]), editable, used)
+		_slot_opt(k, "faction", Defs.FACTIONS, int(s["faction"]), editable)
+		_slot_opt(k, "team", NetProto.TEAM_NAMES, int(s["team"]), editable)
+		if s["ai"]:
+			_slot_opt(k, "diff", NetProto.DIFF_NAMES.map(func(n): return "KI: " + n), int(s["diff"]), admin)
+		else:
+			var st := Label.new()
+			if s["peer"] == lb.get("admin", -1):
+				st.text = "Spielleiter"
+			else:
+				st.text = "bereit ✔" if s["ready"] else "wartet …"
+				st.add_theme_color_override("font_color", Color(0.4, 1, 0.4) if s["ready"] else Color(1, 0.8, 0.4))
+			slots_grid.add_child(st)
+		if s["ai"] and admin:
+			var rb := Button.new()
+			rb.text = "✕"
+			rb.tooltip_text = "KI entfernen"
+			rb.pressed.connect(func(): client.send("remove", {"slot": k}))
+			slots_grid.add_child(rb)
+		else:
+			slots_grid.add_child(Control.new())
+		if mine:
+			me_ready = s["ready"]
+
+	for c in settings_box.get_children():
+		settings_box.remove_child(c)
+		c.queue_free()
+	var st: Dictionary = lb.get("settings", {})
+	_setting("Karte", "size", NetProto.SIZE_NAMES, int(st.get("size", 1)), admin)
+	_setting("Siegziel", "win", NetProto.WINS.map(func(w): return "%d %%" % int(w)), int(st.get("win", 2)), admin)
+
+	ready_btn.visible = not admin
+	ready_btn.set_pressed_no_signal(me_ready)
+	ready_btn.text = "Bereit ✔" if me_ready else "Bereit"
+	ai_btn.visible = admin
+	ai_btn.disabled = slots.size() >= NetProto.MAX_PLAYERS
+	start_btn.visible = admin
+
+
+func _slot_opt(k: int, key: String, items: Array, sel: int, editable: bool, used: Dictionary = {}) -> void:
+	var ob := OptionButton.new()
+	for i in items.size():
+		ob.add_item(items[i])
+		if key == "color":
+			ob.set_item_icon(i, _swatch(Defs.COLORS[i]))
+			if used.has(i) and i != sel:
+				ob.set_item_disabled(i, true)
+	ob.select(sel)
+	ob.disabled = not editable
+	ob.item_selected.connect(func(i: int): client.send("set", {"slot": k, key: i}))
+	slots_grid.add_child(ob)
+
+
+func _setting(label: String, key: String, items: Array, sel: int, editable: bool) -> void:
+	var l := Label.new()
+	l.text = label
+	settings_box.add_child(l)
+	var ob := OptionButton.new()
+	for it in items:
+		ob.add_item(it)
+	ob.select(sel)
+	ob.disabled = not editable
+	ob.item_selected.connect(func(i: int): client.send("settings", {key: i}))
+	settings_box.add_child(ob)
+
+
+func _swatch(c: Color) -> ImageTexture:
+	var img := Image.create(14, 14, false, Image.FORMAT_RGBA8)
+	img.fill(c)
+	return ImageTexture.create_from_image(img)
+
+
+# ---------------------------------------------------------------- Signale vom Client
+
+func bind_client(c: NetClient) -> void:
+	# Methoden statt Lambdas: Godot trennt die Verbindungen selbst, wenn das Menü gelöscht wird
+	client = c
+	c.connected.connect(show_lobby)
+	c.lobby_changed.connect(_on_lobby)
+	c.chat_received.connect(add_chat)
+	c.failed.connect(_on_failed)
+
+
+func _on_failed(reason: String) -> void:
+	main.mp_leave()
+	show_connect(reason)

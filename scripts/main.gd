@@ -1,0 +1,206 @@
+extends Node
+## Einstieg: Umgebung (Licht, Himmel), Startmenü, Spielaufbau (Einzelspiel und Mehrspieler)
+## und der Server-Modus ohne Grafik:  godot --headless --path . -- --server [--port=7777] [--name=Name]
+
+var hud: Hud
+var game: GameState
+var view: WorldView
+var rig: CameraRig
+var input: InputController
+var audio: AudioManager
+var client: NetClient          # Mehrspieler: Verbindung zum Server
+var local_server: NetServer    # LAN-Spiel: Server läuft in diesem Spiel
+
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	if "--server" in args:
+		_run_dedicated(args)
+		return
+	_setup_environment()
+	audio = AudioManager.new()
+	add_child(audio)
+	_new_hud()
+	hud.show_menu()
+	# Automatischer Start für Tests: godot -- --autostart
+	if "--fast" in args:
+		Engine.time_scale = 10.0
+	if "--autostart" in args:
+		hud.call_deferred("_on_start")
+	# Test: LAN-Spiel eröffnen, KI dazu, starten:  godot -- --mp-autostart
+	# (--mp-lobby: nur bis in die Lobby)
+	if "--mp-autostart" in args or "--mp-lobby" in args:
+		hud.show_lobby_ui().show_connect()
+		mp_host("Test")
+		var go := "--mp-autostart" in args
+		client.connected.connect(func():
+			client.send("add_ai")
+			client.send("set", {"slot": 0, "team": 1})
+			client.send("chat", "Hallo!")
+			if go:
+				client.send("start"))
+
+
+func _new_hud() -> void:
+	hud = Hud.new()
+	hud.main = self
+	hud.audio = audio
+	add_child(hud)
+
+
+func _arg(args: PackedStringArray, key: String, def: String) -> String:
+	for a in args:
+		if a.begins_with("--" + key + "="):
+			return a.substr(key.length() + 3)
+	return def
+
+
+func _run_dedicated(args: PackedStringArray) -> void:
+	Engine.max_fps = 60   # ohne Grafik nicht unnötig Rechenzeit verbrauchen
+	var port := int(_arg(args, "port", OS.get_environment("HEX_PORT") if OS.get_environment("HEX_PORT") != "" else str(NetProto.PORT)))
+	var nm := _arg(args, "name", OS.get_environment("HEX_NAME") if OS.get_environment("HEX_NAME") != "" else "HexConquer-Server")
+	local_server = NetServer.new()
+	add_child(local_server)
+	var err := local_server.start(port, nm)
+	if err != OK:
+		printerr("Server konnte nicht starten: ", error_string(err))
+		get_tree().quit(1)
+
+
+func _setup_environment() -> void:
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sm := ProceduralSkyMaterial.new()
+	sm.sky_top_color = Color(0.32, 0.5, 0.75)
+	sm.sky_horizon_color = Color(0.7, 0.78, 0.85)
+	sm.ground_horizon_color = Color(0.4, 0.42, 0.4)
+	sm.ground_bottom_color = Color(0.15, 0.16, 0.15)
+	sky.sky_material = sm
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.35
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	we.environment = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, 35, 0)
+	sun.light_energy = 0.85
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 80.0
+	add_child(sun)
+
+
+# ---------------------------------------------------------------- Spiel aufbauen
+
+## Einzelspiel gegen die KI
+func start_game(cfg: Dictionary) -> void:
+	game = GameState.new()
+	add_child(game)
+	game.setup(cfg)
+	_build_world(0)
+
+
+## Mehrspieler: der Server simuliert, dieses Spiel zeigt nur an und schickt Befehle
+func start_net_game(cfg: Dictionary, pid: int) -> void:
+	hud.close_menu()
+	game = GameState.new()
+	game.remote = true
+	game.cmd_sink = client.send_cmd
+	add_child(game)
+	game.setup(cfg)
+	client.game = game
+	_build_world(pid)
+	hud.attach_net(client)
+
+
+func _build_world(pid: int) -> void:
+	view = WorldView.new()
+	add_child(view)
+	view.setup(game, pid)
+	rig = CameraRig.new()
+	add_child(rig)
+	rig.grid = game.grid
+	_focus_base(pid)
+	input = InputController.new()
+	add_child(input)
+	input.setup(game, view, rig, hud, pid)
+	input.audio = audio
+	audio.attach(game, rig, pid)
+	view.fx_event.connect(audio.on_fx_event)
+	hud.attach(game, input, pid)
+
+
+func _focus_base(pid: int) -> void:
+	if game.remote:
+		# Gebäude kommen erst mit dem ersten Snapshot: kurz warten
+		for k in 60:
+			for e in game.ents.values():
+				if e.owner_id == pid and e.type == "bauhof":
+					rig.focus(e.pos)
+					return
+			await get_tree().process_frame
+		return
+	for e in game.ents.values():
+		if e.owner_id == pid and e.type == "bauhof":
+			rig.focus(e.pos)
+
+
+## Spiel verlassen und zurück in die Lobby (wenn noch verbunden) bzw. ins Hauptmenü
+func leave_game() -> void:
+	if client != null and game != null and game.running:
+		client.send("leave_game")
+	audio.detach()
+	for n in [input, view, rig, game, hud]:
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+	input = null
+	view = null
+	rig = null
+	game = null
+	if client != null:
+		client.game = null
+	_new_hud()
+	if client != null and client.peer != null and client.my_id != 0:
+		hud.show_lobby_ui().show_lobby()
+	else:
+		mp_leave()
+		hud.show_menu()
+
+
+# ---------------------------------------------------------------- Mehrspieler
+
+func mp_connect(host: String, port: int, player_name: String) -> Error:
+	if client != null:
+		client.close()
+		client.queue_free()
+	client = NetClient.new()
+	add_child(client)
+	client.game_started.connect(start_net_game)
+	if hud.lobby != null:
+		hud.lobby.bind_client(client)
+	return client.connect_to(host, port, player_name)
+
+
+func mp_host(player_name: String) -> Error:
+	mp_leave()
+	local_server = NetServer.new()
+	add_child(local_server)
+	var err := local_server.start(NetProto.PORT, "Spiel von %s" % player_name)
+	if err != OK:
+		local_server.queue_free()
+		local_server = null
+		return err
+	return mp_connect("127.0.0.1", NetProto.PORT, player_name)
+
+
+func mp_leave() -> void:
+	if client != null:
+		client.close()
+		client.queue_free()
+		client = null
+	if local_server != null:
+		local_server.stop()
+		local_server.queue_free()
+		local_server = null

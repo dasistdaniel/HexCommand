@@ -1,0 +1,6 @@
+# Godot-Cache und Exporte
+.godot/
+build/
+*.tmp
+# temporäre Testskripte
+tools/_*.gd
