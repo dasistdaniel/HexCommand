@@ -862,7 +862,8 @@ func _effective_range(src: Entity, t: Entity) -> int:
 
 
 func _in_range(src: Entity, t: Entity) -> bool:
-	return grid.dist(src.hex, t.hex) <= _effective_range(src, t)
+	var d := grid.dist(src.hex, t.hex)
+	return d <= _effective_range(src, t) and d >= int(src.def.get("min_range", 0))
 
 
 func _current_target(src: Entity, dt: float) -> Entity:
@@ -930,7 +931,8 @@ func _damage(t: Entity, dmg: float, src: Entity) -> void:
 			_alarm_t[t.owner_id] = time
 			message.emit(t.owner_id, "Unsere Basis wird angegriffen!")
 			announce.emit(t.owner_id, "base_attack", t.hex)
-	elif t.order.is_empty() and float(t.def["dmg"]) > 0.0 and not _in_range(t, src) and src.kind == "unit":
+	elif t.order.is_empty() and float(t.def["dmg"]) > 0.0 and not _in_range(t, src) and src.kind == "unit" \
+			and grid.dist(t.hex, src.hex) >= int(t.def.get("min_range", 0)):
 		t.order = {"type": "attack", "target": src.id}
 		t.repath_t = 0.0
 	if t.hp <= 0.0 and not t.dead:

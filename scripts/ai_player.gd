@@ -112,7 +112,8 @@ func _build_spot(p: PlayerState, item: String) -> int:
 func _produce(p: PlayerState) -> void:
 	var qi: Dictionary = p.queues["inf"]
 	if game.can_build(p, "schuetze") == "" and qi["list"].size() < 3 and p.credits > 150.0:
-		_cmd({"type": "queue", "item": "raketen" if rng.randf() < 0.35 else "schuetze"})
+		var ri := rng.randf()
+		_cmd({"type": "queue", "item": "raketen" if ri < 0.3 else ("scharf" if ri < 0.42 else "schuetze")})
 	var qv: Dictionary = p.queues["veh"]
 	if game.can_build(p, "panzer") != "" or qv["list"].size() >= 2:
 		return
@@ -125,7 +126,8 @@ func _produce(p: PlayerState) -> void:
 			_cmd({"type": "queue", "item": "baufahrzeug"})
 		return
 	if p.credits > 600.0:
-		_cmd({"type": "queue", "item": "panzer" if rng.randf() < 0.6 else "buggy"})
+		var rv := rng.randf()
+		_cmd({"type": "queue", "item": "panzer" if rv < 0.5 else ("artillerie" if rv < 0.68 else "buggy")})
 
 
 # ---------------------------------------------------------------- Armee

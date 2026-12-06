@@ -42,6 +42,10 @@ const UNITS := {
 		"speed": 1.2, "range": 2, "dmg": 30.0, "rof": 2.5, "armor": "inf", "weapon": "rocket",
 		"vs": {"inf": 0.3, "veh": 1.0, "bld": 0.7}, "power": 1.0, "sight": 3, "req": [],
 		"desc": "Panzerabwehr-Infanterie mit Reichweite 2."},
+	"scharf": {"name": "Scharfschütze", "cat": "inf", "cost": 300, "time": 7.0, "hp": 45.0, "slots": 1,
+		"speed": 1.3, "range": 3, "dmg": 45.0, "rof": 3.0, "armor": "inf", "weapon": "sniper",
+		"vs": {"inf": 1.0, "veh": 0.08, "bld": 0.05}, "power": 1.0, "sight": 6, "req": [],
+		"desc": "Sieht weit (6 Felder) und trifft Infanterie auf Reichweite 3. Gegen Fahrzeuge und Gebäude fast wirkungslos."},
 	"buggy": {"name": "Buggy", "cat": "veh", "cost": 450, "time": 6.0, "hp": 180.0, "slots": 4,
 		"speed": 3.0, "range": 1, "dmg": 9.0, "rof": 0.45, "armor": "veh", "weapon": "mg",
 		"vs": {"inf": 1.0, "veh": 0.4, "bld": 0.25}, "power": 2.0, "sight": 5, "req": [],
@@ -50,6 +54,11 @@ const UNITS := {
 		"speed": 1.7, "range": 2, "dmg": 40.0, "rof": 1.8, "armor": "veh", "weapon": "cannon",
 		"vs": {"inf": 0.5, "veh": 1.0, "bld": 1.0}, "power": 4.0, "sight": 3, "req": [],
 		"desc": "Schwerer Panzer, hohe Eroberungskraft."},
+	# min_range: näher als so viele Felder kann die Einheit nicht schießen
+	"artillerie": {"name": "Artillerie", "cat": "veh", "cost": 1100, "time": 13.0, "hp": 200.0, "slots": 5,
+		"speed": 1.1, "range": 4, "min_range": 2, "dmg": 70.0, "rof": 4.0, "armor": "veh", "weapon": "shell",
+		"vs": {"inf": 0.5, "veh": 0.6, "bld": 1.6}, "power": 1.0, "sight": 3, "req": [],
+		"desc": "Reichweite 4, stark gegen Gebäude und Türme. Langsam, schwach gepanzert, kann Nachbarfelder nicht beschießen. Einheiten trifft sie nur, wenn jemand sie sieht."},
 	"baufahrzeug": {"name": "Baufahrzeug", "cat": "veh", "cost": 2500, "time": 20.0, "hp": 700.0, "slots": 5,
 		"speed": 0.9, "range": 0, "dmg": 0.0, "rof": 1.0, "armor": "veh", "weapon": "",
 		"vs": {}, "power": 0.0, "sight": 3, "req": [], "mcv": true,
@@ -71,8 +80,8 @@ const BUILDINGS := {
 const PRODUCER := {"bld": "bauhof", "inf": "kaserne", "veh": "fabrik"}
 const BUILD_MENU := {
 	"bld": ["kaserne", "fabrik", "turm"],
-	"inf": ["schuetze", "raketen"],
-	"veh": ["buggy", "panzer", "baufahrzeug"],
+	"inf": ["schuetze", "raketen", "scharf"],
+	"veh": ["buggy", "panzer", "artillerie", "baufahrzeug"],
 }
 
 static func get_def(t: String) -> Dictionary:

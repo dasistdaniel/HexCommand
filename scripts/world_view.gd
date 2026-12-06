@@ -297,11 +297,13 @@ func _consume_events() -> void:
 			match String(ev["w"]):
 				"rocket":
 					col = Color(1, 0.5, 0.2)
-				"cannon":
+				"cannon", "shell":
 					col = Color(1, 0.75, 0.3)
-			shots.append({"a": ev["a"], "b": ev["b"], "life": 0.09, "c": col})
-			if ev["w"] != "mg" and seen:
-				_spawn_fx(ev["b"], 0.25, Color(1, 0.6, 0.2))
+				"sniper":
+					col = Color(0.9, 0.95, 1.0)
+			shots.append({"a": ev["a"], "b": ev["b"], "life": 0.16 if ev["w"] == "sniper" else 0.09, "c": col})
+			if not (ev["w"] in ["mg", "sniper"]) and seen:
+				_spawn_fx(ev["b"], 0.5 if ev["w"] == "shell" else 0.25, Color(1, 0.6, 0.2))
 			fx_event.emit(ev)
 		elif ev["t"] == "boom" and seen:
 			_spawn_fx(ev["p"], ev["s"], Color(1, 0.55, 0.15))
@@ -492,6 +494,16 @@ func _make_unit(root: Node3D, type: String, col: Color, fac: int) -> void:
 	var metal := _mat(Color(0.22, 0.23, 0.25))
 	var skin := _mat(Color(0.85, 0.7, 0.55))
 	match type:
+		"scharf":
+			# liegt nicht, kniet: gedrungener Körper, Tarnumhang, langes Gewehr
+			var camo := _mat(Color(0.3, 0.36, 0.22))
+			_add(root, _box(0.08, 0.05, 0.07), dark, Vector3(0, 0.025, 0))
+			_add(root, _cyl(0.04, 0.075, 0.13, 8), body, Vector3(0, 0.115, 0))
+			_add(root, _box(0.11, 0.05, 0.05), camo, Vector3(0, 0.16, -0.03))
+			_add(root, _sphere(0.033), skin, Vector3(0, 0.205, 0))
+			_add(root, _cyl(0.02, 0.05, 0.05, 8), camo, Vector3(0, 0.235, 0))
+			_add(root, _box(0.016, 0.016, 0.3), metal, Vector3(0.04, 0.16, 0.12))
+			_add(root, _cyl(0.014, 0.014, 0.07, 6), metal, Vector3(0.04, 0.18, 0.06), Vector3(PI / 2, 0, 0))
 		"schuetze", "raketen":
 			_add(root, _box(0.07, 0.07, 0.05), dark, Vector3(0, 0.035, 0))
 			if fac == 0:
@@ -538,6 +550,22 @@ func _make_unit(root: Node3D, type: String, col: Color, fac: int) -> void:
 			else:
 				_add(tur, _sphere(0.13, 0.13, true), dark, Vector3(0, -0.04, 0))
 			_add(tur, _box(0.04, 0.04, 0.36), metal, Vector3(0, 0.0, 0.25))
+		"artillerie":
+			for x in [-0.17, 0.17]:
+				_add(root, _box(0.09, 0.1, 0.56), metal, Vector3(x, 0.05, 0))
+			if fac == 0:
+				_add(root, _box(0.3, 0.09, 0.56), body, Vector3(0, 0.13, 0))
+			else:
+				_add(root, _cyl(0.17, 0.2, 0.09, 6), body, Vector3(0, 0.13, 0))
+			_add(root, _box(0.26, 0.04, 0.1), dark, Vector3(0, 0.12, -0.3))   # Stützsporn hinten
+			var gun := Node3D.new()
+			gun.name = "Turret"
+			gun.position = Vector3(0, 0.2, -0.1)
+			root.add_child(gun)
+			_add(gun, _box(0.2, 0.12, 0.2), dark, Vector3.ZERO)
+			# langes, steil angestelltes Rohr
+			_add(gun, _cyl(0.028, 0.034, 0.62, 8), metal, Vector3(0, 0.17, 0.26), Vector3(PI / 2 - 0.5, 0, 0))
+			_add(gun, _cyl(0.04, 0.04, 0.06, 8), metal, Vector3(0, 0.31, 0.52), Vector3(PI / 2 - 0.5, 0, 0))
 		"baufahrzeug":
 			for x in [-0.22, 0.22]:
 				_add(root, _box(0.1, 0.12, 0.7), metal, Vector3(x, 0.06, 0))

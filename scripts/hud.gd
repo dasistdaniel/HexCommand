@@ -1018,7 +1018,8 @@ func close_pause_menu() -> void:
 
 # ---------------------------------------------------------------- Verbandsleiste
 
-const SHORT := {"schuetze": "Sch", "raketen": "Rak", "buggy": "Bug", "panzer": "Pz", "baufahrzeug": "Bau"}
+const SHORT := {"schuetze": "Sch", "raketen": "Rak", "buggy": "Bug", "panzer": "Pz", "baufahrzeug": "Bau",
+	"scharf": "Ssz", "artillerie": "Art"}
 
 
 func _build_squad_bar() -> void:

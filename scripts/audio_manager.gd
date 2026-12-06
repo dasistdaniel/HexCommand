@@ -213,7 +213,10 @@ func on_fx_event(ev: Dictionary) -> void:
 	match String(ev["t"]):
 		"shot":
 			var w := String(ev["w"])
-			world("mg" if w == "mg" else ("rocket" if w == "rocket" else "cannon"), ev["a"], -6.0 if w == "mg" else -3.0)
+			if w == "sniper":
+				world("mg", ev["a"], -2.0)   # einzelner, lauterer Schuss
+			else:
+				world("mg" if w == "mg" else ("rocket" if w == "rocket" else "cannon"), ev["a"], -6.0 if w == "mg" else -3.0)
 		"boom":
 			var s: float = ev["s"]
 			world("explosion_big" if s >= 1.0 else ("explosion" if s >= 0.5 else "hit"), ev["p"], 0.0)
