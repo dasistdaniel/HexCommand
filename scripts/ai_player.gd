@@ -149,18 +149,23 @@ func _produce(p: PlayerState) -> void:
 			_cmd({"type": "queue", "item": "baufahrzeug"})
 		return
 	if p.credits > 600.0:
-		# Flak, wenn der Gegner mehr Flieger hat als wir Luftabwehr auf Rädern
+		# Flak nur, wenn die vorhandene Luftabwehr nicht reicht: ein Flakpanzer deckt zwei Flieger,
+		# drei Raketentrupps einen. Höchstens zwei Flakpanzer, am Boden sind sie wenig wert.
 		var enemy_air := 0
 		var my_flak := 0
+		var my_rockets := 0
 		for e in game.ents.values():
 			if e.kind != "unit":
 				continue
-			if e.owner_id == pid and e.type == "flak":
-				my_flak += 1
+			if e.owner_id == pid:
+				if e.type == "flak":
+					my_flak += 1
+				elif e.type == "raketen":
+					my_rockets += 1
 			elif e.is_air() and not game.allied(e.owner_id, pid):
 				enemy_air += 1
 		var rv := rng.randf()
-		if enemy_air > my_flak * 2:
+		if my_flak < 2 and enemy_air > my_flak * 2 + my_rockets / 3:
 			_queue("flak")
 		else:
 			_queue("panzer" if rv < 0.5 else ("artillerie" if rv < 0.68 else "buggy"))

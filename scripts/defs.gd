@@ -45,7 +45,7 @@ const UNITS := {
 		"speed": 1.2, "range": 2, "dmg": 30.0, "rof": 2.5, "armor": "inf", "weapon": "rocket",
 		"vs": {"inf": 0.3, "veh": 1.0, "bld": 0.7, "air": 1.0}, "power": 1.0, "sight": 3, "req": [], "aa": true,
 		"desc": "Panzerabwehr-Infanterie mit Reichweite 2. Trifft auch Hubschrauber."},
-	"scharf": {"name": "Scharfschütze", "cat": "inf", "cost": 300, "time": 7.0, "hp": 55.0, "slots": 1,
+	"scharf": {"name": "Scharfschütze", "cat": "inf", "cost": 250, "time": 7.0, "hp": 55.0, "slots": 1,
 		"speed": 1.3, "range": 3, "dmg": 45.0, "rof": 2.2, "armor": "inf", "weapon": "sniper",
 		"vs": {"inf": 1.0, "veh": 0.08, "bld": 0.05}, "power": 1.0, "sight": 6, "req": [],
 		"desc": "Sieht weit (6 Felder) und trifft Infanterie auf Reichweite 3. Gegen Fahrzeuge und Gebäude fast wirkungslos."},
