@@ -3,6 +3,8 @@ extends Node
 ## und der Server-Modus ohne Grafik:  godot --headless --path . -- --server [--port=7777] [--name=Name]
 
 var hud: Hud
+var reconnecting := false
+var _reconnect_id := 0
 var game: GameState
 var view: WorldView
 var rig: CameraRig
@@ -104,6 +106,9 @@ func start_game(cfg: Dictionary) -> void:
 
 ## Mehrspieler: der Server simuliert, dieses Spiel zeigt nur an und schickt Befehle
 func start_net_game(cfg: Dictionary, pid: int) -> void:
+	cancel_reconnect()
+	if game != null:
+		_teardown_world()
 	hud.close_menu()
 	game = GameState.new()
 	game.remote = true
@@ -147,10 +152,8 @@ func _focus_base(pid: int) -> void:
 			rig.focus(e.pos)
 
 
-## Spiel verlassen und zurück in die Lobby (wenn noch verbunden) bzw. ins Hauptmenü
-func leave_game() -> void:
-	if client != null and game != null and game.running:
-		client.send("leave_game")
+## Spielwelt und Oberfläche abbauen (neue, leere Oberfläche)
+func _teardown_world() -> void:
 	audio.detach()
 	for n in [input, view, rig, game, hud]:
 		if n != null and is_instance_valid(n):
@@ -162,6 +165,54 @@ func leave_game() -> void:
 	if client != null:
 		client.game = null
 	_new_hud()
+
+
+## Verbindung mitten im Spiel weg: bis zu REJOIN_SECS lang neu verbinden und weiterspielen
+func mp_reconnect(reason: String) -> void:
+	var h := client.host
+	var pt := client.port
+	var nm := client.player_name
+	var tk := client.token
+	_teardown_world()
+	var ui := hud.show_lobby_ui()
+	ui.show_connect("")
+	_reconnect_id += 1
+	var my := _reconnect_id
+	reconnecting = true
+	var deadline := Time.get_ticks_msec() + int(NetProto.REJOIN_SECS * 1000.0)
+	while Time.get_ticks_msec() < deadline and my == _reconnect_id:
+		var left := (deadline - Time.get_ticks_msec()) / 1000
+		ui.set_status("%s – verbinde neu, noch %d s bis zum Ausscheiden …" % [reason, left])
+		mp_connect(h, pt, nm)
+		client.token = tk
+		var c := client
+		var t := Time.get_ticks_msec() + 6000
+		while Time.get_ticks_msec() < t and is_instance_valid(c) and c.peer != null and c.my_id == 0 and my == _reconnect_id:
+			await get_tree().process_frame
+		if my != _reconnect_id:
+			return
+		if is_instance_valid(c) and c.my_id != 0:
+			reconnecting = false   # verbunden: der Server schickt das Spiel oder die Raumliste
+			return
+		await get_tree().create_timer(1.5).timeout
+	if my == _reconnect_id:
+		reconnecting = false
+		mp_leave()
+		ui.show_connect("Server nicht erreichbar – du bist aus dem Spiel ausgeschieden.")
+
+
+func cancel_reconnect() -> void:
+	_reconnect_id += 1
+	reconnecting = false
+
+
+## Spiel verlassen und zurück in die Lobby (wenn noch verbunden) bzw. ins Hauptmenü
+func leave_game() -> void:
+	if client != null and game != null and game.running:
+		client.send("leave_game")
+	if client != null:
+		client.clear_rejoin()
+	_teardown_world()
 	if client != null and client.peer != null and client.my_id != 0:
 		var ui := hud.show_lobby_ui()
 		if client.in_room():
@@ -203,6 +254,7 @@ func mp_host(player_name: String) -> Error:
 
 
 func mp_leave() -> void:
+	cancel_reconnect()
 	if client != null:
 		client.close()
 		client.queue_free()

@@ -14,6 +14,7 @@ var names := {}                 # Peer -> Name (nach "hello")
 var rooms := {}                 # Raum-ID -> NetRoom
 var room_of := {}               # Peer -> NetRoom
 var rooms_dirty := false        # Raumliste neu an alle ohne Raum schicken
+var rejoin_secs := NetProto.REJOIN_SECS   # Rückkehrzeit nach Verbindungsabbruch (Tests: kürzer)
 var _next_room := 1
 var _list_t := 0.0
 
@@ -90,7 +91,18 @@ func _rooms_msg() -> Array:
 # ---------------------------------------------------------------- Verbindungen
 
 func _on_connected(pr: int) -> void:
+	# Abbrüche nach spätestens 8 s erkennen (Standard bis 30 s): zählt in die 60 s Rückkehrzeit
+	peer.get_peer(pr).set_timeout(32, 3000, 8000)
 	print("[Server] Verbindung von Peer %d" % pr)
+
+
+## Alte Verbindung eines zurückgekehrten Spielers trennen (ohne ihn ausscheiden zu lassen)
+func drop_peer(pr: int) -> void:
+	room_of.erase(pr)
+	names.erase(pr)
+	var p := peer.get_peer(pr)
+	if p != null:
+		p.peer_disconnect_later()
 
 
 func _on_disconnected(pr: int) -> void:
@@ -112,10 +124,17 @@ func _leave_room(pr: int) -> void:
 	room_of.erase(pr)
 	r.remove_peer(pr)
 	if r.is_empty():
-		print("[Server] Raum „%s“ geschlossen" % r.room_name)
-		rooms.erase(r.id)
-		r.close()
-		r.queue_free()
+		close_room(r)
+	rooms_dirty = true
+
+
+func close_room(r: NetRoom) -> void:
+	if not rooms.has(r.id):
+		return
+	print("[Server] Raum „%s“ geschlossen" % r.room_name)
+	rooms.erase(r.id)
+	r.close()
+	r.queue_free()
 	rooms_dirty = true
 
 
@@ -188,6 +207,18 @@ func _on_hello(from: int, d) -> void:
 		nm = "Spieler"
 	names[from] = nm
 	_send(from, ["welcome", {"id": from, "server": server_name}])
+	# Wiedereinstieg nach Verbindungsabbruch?
+	var token := String(d.get("rejoin", ""))
+	if token != "":
+		for r in rooms.values():
+			if r.tokens.has(token):
+				room_of[from] = r
+				if r.rejoin(from, token):
+					rooms_dirty = true
+					return
+				room_of.erase(from)
+		_send(from, ["notice", "Dein letztes Spiel ist ohne dich weitergegangen – du bist ausgeschieden."])
+		_send(from, ["rejoin_failed", {}])
 	_send(from, _rooms_msg())
 
 

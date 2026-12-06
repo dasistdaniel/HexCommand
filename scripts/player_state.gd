@@ -17,6 +17,7 @@ var percent := 0.0
 var alive := true
 var team := 0          # Spieler mit gleichem Team sind verbündet
 var left := false      # hat das Mehrspieler-Spiel verlassen
+var away_t := 0.0      # Verbindung weg: Sekunden bis zum Ausscheiden (0 = da)
 var queues: Dictionary = {}
 var rally: Dictionary = {"inf": -1, "veh": -1}
 var new_auto := 0      # Auto-Modus für neu produzierte Einheiten

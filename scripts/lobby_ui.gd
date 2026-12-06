@@ -197,6 +197,7 @@ func _on_lan_join(idx: int) -> void:
 
 
 func _join(host: String, port: int) -> void:
+	main.cancel_reconnect()
 	status.text = "Verbinde mit %s:%d …" % [host, port]
 	var err: Error = main.mp_connect(host, port, _player_name())
 	if err != OK:
@@ -565,6 +566,13 @@ func _on_connected() -> void:
 		show_rooms()
 
 
+func set_status(text: String) -> void:
+	if status != null and is_instance_valid(status):
+		status.text = _linkify(text)
+
+
 func _on_failed(reason: String) -> void:
+	if main.reconnecting:
+		return   # main.mp_reconnect versucht es selbst weiter
 	main.mp_leave()
 	show_connect(reason)

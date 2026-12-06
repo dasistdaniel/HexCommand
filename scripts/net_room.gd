@@ -15,6 +15,9 @@ var settings := {"size": 1, "win": 2}
 var admin := 0                  # Peer, der Einstellungen ändern und starten darf
 var game: GameState
 var pid_of := {}                # Peer -> Spieler-ID im laufenden Spiel
+var cfg: Dictionary = {}        # Startdaten des laufenden Spiels (für den Wiedereinstieg)
+var tokens := {}                # Wiedereinstiegs-Schlüssel -> Spieler-ID
+var away := {}                  # Spieler-ID -> Sekunden bis zum Ausscheiden (Verbindung weg)
 var _snap_t := 0.0
 var _grid_t := 0.0
 var _events: Array = []
@@ -64,8 +67,12 @@ func remove_peer(pr: int) -> void:
 	if state == "game" and pid_of.has(pr):
 		var pid: int = pid_of[pr]
 		pid_of.erase(pr)
-		game.player_left(pid)
-		if pid_of.is_empty():
+		if game.running and not game.players[pid].left:
+			# Verbindung weg: REJOIN_SECS Zeit zurückzukommen, sonst scheidet er aus
+			away[pid] = server.rejoin_secs
+			game.player_away(pid, server.rejoin_secs)
+			game.message.emit(-1, "%s hat die Verbindung verloren – %d s bis zum Ausscheiden" % [nm, int(server.rejoin_secs)])
+		if pid_of.is_empty() and away.is_empty():
 			_back_to_lobby()   # niemand mehr im Spiel
 	if state == "lobby":
 		for k in range(slots.size() - 1, -1, -1):
@@ -78,7 +85,52 @@ func remove_peer(pr: int) -> void:
 
 
 func is_empty() -> bool:
-	return members.is_empty()
+	return members.is_empty() and away.is_empty()
+
+
+## Spieler kommt nach Verbindungsabbruch mit seinem Schlüssel zurück ins laufende Spiel
+func rejoin(pr: int, token: String) -> bool:
+	if state != "game" or game == null or not game.running or not tokens.has(token):
+		return false
+	var pid: int = tokens[token]
+	if game.players[pid].left:
+		return false
+	# alte Verbindung desselben Spielers, die der Server noch nicht als getrennt erkannt hat
+	for old in pid_of.keys():
+		if pid_of[old] == pid:
+			pid_of.erase(old)
+			members.erase(old)
+			server.drop_peer(old)
+	members[pr] = true
+	pid_of[pr] = pid
+	away.erase(pid)
+	game.player_away(pid, 0.0)
+	if pid < slots.size():
+		slots[pid]["peer"] = pr
+	if not members.has(admin):
+		admin = pr
+	_broadcast_lobby()
+	server._send(pr, ["start", {"cfg": cfg, "pid": pid, "token": token, "rejoin": true}])
+	_grid_t = NetProto.GRID_INTERVAL   # nächster Snapshot mit ganzem Spielfeld
+	game.message.emit(-1, "%s ist wieder da" % server.names.get(pr, "?"))
+	print("[Server] Raum „%s“: %s wieder im Spiel" % [room_name, server.names.get(pr, "?")])
+	return true
+
+
+func _update_away(delta: float) -> void:
+	for pid in away.keys():
+		away[pid] -= delta
+		game.players[pid].away_t = maxf(away[pid], 0.01)
+		if away[pid] <= 0.0:
+			away.erase(pid)
+			for tk in tokens.keys():
+				if tokens[tk] == pid:
+					tokens.erase(tk)
+			game.player_left(pid, "ist nicht zurückgekommen und scheidet aus")
+	if pid_of.is_empty() and away.is_empty() and state == "game":
+		_back_to_lobby()
+		if is_empty():
+			server.close_room(self)
 
 
 func close() -> void:
@@ -90,6 +142,10 @@ func close() -> void:
 func _process(delta: float) -> void:
 	if state != "game" or game == null:
 		return
+	if not away.is_empty():
+		_update_away(delta)
+		if state != "game":
+			return
 	_events.append_array(game.events)
 	game.events.clear()
 	_snap_t += delta
@@ -140,8 +196,11 @@ func handle(from: int, type: String, d) -> void:
 			if state == "game" and pid_of.has(from):
 				var pid: int = pid_of[from]
 				pid_of.erase(from)
+				for tk in tokens.keys():
+					if tokens[tk] == pid:
+						tokens.erase(tk)
 				game.player_left(pid)
-				if pid_of.is_empty():
+				if pid_of.is_empty() and away.is_empty():
 					_back_to_lobby()
 		"cmd":
 			if state == "game" and pid_of.has(from) and d is Dictionary:
@@ -258,7 +317,7 @@ func _start_game() -> void:
 			"ai": s["ai"], "difficulty": s["diff"], "team": _game_team(k)})
 		if not s["ai"]:
 			pid_of[s["peer"]] = k
-	var cfg := {"w": sz.x, "h": sz.y, "seed": randi(), "win": NetProto.WINS[settings["win"]], "players": players}
+	cfg = {"w": sz.x, "h": sz.y, "seed": randi(), "win": NetProto.WINS[settings["win"]], "players": players}
 	game = GameState.new()
 	add_child(game)
 	game.setup(cfg)
@@ -270,8 +329,13 @@ func _start_game() -> void:
 	_events.clear()
 	_snap_t = NetProto.SNAP_INTERVAL
 	_grid_t = NetProto.GRID_INTERVAL
+	tokens.clear()
+	away.clear()
+	var crypto := Crypto.new()
 	for pr in pid_of.keys():
-		server._send(pr, ["start", {"cfg": cfg, "pid": pid_of[pr]}])
+		var tk := crypto.generate_random_bytes(12).hex_encode()
+		tokens[tk] = pid_of[pr]
+		server._send(pr, ["start", {"cfg": cfg, "pid": pid_of[pr], "token": tk}])
 	server.rooms_dirty = true
 	print("[Server] Raum „%s“: Spiel gestartet, %d Spieler, Karte %dx%d" % [room_name, players.size(), sz.x, sz.y])
 
@@ -298,6 +362,8 @@ func _on_game_announce(player_id: int, key: String, hx: int) -> void:
 
 func _on_game_over(team: int) -> void:
 	# letzten Stand und Statistik schicken, dann Ergebnis; nach kurzer Zeit zurück in die Lobby
+	tokens.clear()
+	away.clear()
 	var stats := game.stats_data()
 	for pr in pid_of.keys():
 		server._send(pr, ["snap", NetProto.make_snapshot(game, pid_of[pr], true, [])])
@@ -313,6 +379,8 @@ func _back_to_lobby() -> void:
 		game.queue_free()
 		game = null
 	pid_of.clear()
+	tokens.clear()
+	away.clear()
 	for k in range(slots.size() - 1, -1, -1):
 		var s: Dictionary = slots[k]
 		if not s["ai"] and not members.has(s["peer"]):

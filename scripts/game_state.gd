@@ -126,7 +126,7 @@ func step(dt: float) -> void:
 	for ai in ais:
 		ai.update(dt)
 	for p in players:
-		if p.alive:
+		if p.alive and p.away_t <= 0.0:   # Verbindung weg: Produktion ruht
 			for cat in ["bld", "inf", "veh"]:
 				_update_queue(p, cat, dt)
 	_income_t += dt
@@ -1070,9 +1070,25 @@ func team_percent(team: int) -> float:
 	return t
 
 
-## Spieler hat das Mehrspieler-Spiel verlassen: scheidet aus, seine Einheiten bleiben stehen
-## (verteidigen sich aber weiter), seine Felder zählen weiter für das Team.
-func player_left(pid: int) -> void:
+## Verbindung eines Spielers weg (secs > 0) bzw. wieder da (secs = 0). Solange er fehlt,
+## bleiben seine Einheiten stehen und wehren sich nur, die Produktion ruht.
+func player_away(pid: int, secs: float) -> void:
+	if pid < 0 or pid >= players.size():
+		return
+	var p: PlayerState = players[pid]
+	p.away_t = secs
+	if secs > 0.0:
+		for e in ents.values():
+			if e.owner_id == pid and e.kind == "unit":
+				e.auto_mode = 0
+				e.order = {}
+				e.path.clear()
+
+
+## Spieler scheidet aus dem Mehrspieler-Spiel aus (verlassen oder nicht rechtzeitig zurück):
+## seine Einheiten und Gebäude verschwinden, seine Felder zählen weiter für das Team,
+## bis Gegner sie erobern.
+func player_left(pid: int, reason := "hat das Spiel verlassen") -> void:
 	if pid < 0 or pid >= players.size():
 		return
 	var p: PlayerState = players[pid]
@@ -1080,15 +1096,30 @@ func player_left(pid: int) -> void:
 		return
 	p.left = true
 	p.alive = false
+	p.away_t = 0.0
 	for cat in ["bld", "inf", "veh"]:
 		p.queues[cat] = {"item": "", "progress": 0.0, "ready": false, "list": []}
 	for e in ents.values():
-		if e.owner_id == pid and e.kind == "unit":
-			e.auto_mode = 0
-			e.order = {}
-			e.path.clear()
-	message.emit(-1, p.pname + " hat das Spiel verlassen")
+		if e.owner_id == pid:
+			_remove(e)
+	message.emit(-1, "%s %s" % [p.pname, reason])
 	_update_stats()
+
+
+## Entfernt ein Objekt ohne Explosion und ohne Verlust-Statistik
+func _remove(e: Entity) -> void:
+	if e.dead:
+		return
+	e.dead = true
+	if e.kind == "unit":
+		var s := int(e.def["slots"])
+		grid.occ[e.hex] -= s
+		if e.next_hex >= 0:
+			grid.occ[e.next_hex] -= s
+	else:
+		grid.building[e.hex] = 0
+		grid.set_blocked(e.hex, false)
+	ents.erase(e.id)
 
 
 func _sample_history() -> void:

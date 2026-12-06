@@ -48,6 +48,7 @@ func _client(nm: String) -> NetClient:
 
 func _run() -> void:
 	server = NetServer.new()
+	server.rejoin_secs = 1.0   # Ben kommt nicht zurück: nach 1 s scheidet er aus
 	root.add_child(server)
 	print("Server: ", error_string(server.start(7790, "Testserver")))
 	a = _client("Anna")
@@ -128,7 +129,7 @@ func _run() -> void:
 			vis_ok = false
 	print("  Ben sieht nur, was sein Team sieht: ", vis_ok)
 
-	# Ben verlässt das Spiel -> scheidet aus; Team 1 gewinnt (nur noch ein Team übrig)
+	# Bens Verbindung bricht ab -> nach der Rückkehrzeit scheidet er aus; Team 1 gewinnt
 	var msgs: Array = []
 	a.game.message.connect(func(_p, t): msgs.append(t))
 	var won := [-2]

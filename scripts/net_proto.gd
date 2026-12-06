@@ -11,10 +11,11 @@ extends RefCounted
 const PORT := 7777
 const DISCOVERY_PORT := 7779
 const DEFAULT_SERVER := "hexcommand.ids-gaming.de:2612"   # vorbelegte Adresse im Mehrspieler-Menü
-const VERSION := 3
+const VERSION := 4
 const DOWNLOAD_URL := "https://github.com/dasistdaniel/HexCommand/releases/latest"
 const MAX_PLAYERS := 4
 const MAX_ROOMS := 8         # Räume (gleichzeitige Spiele) pro Server
+const REJOIN_SECS := 60.0    # so lange darf ein Spieler nach Verbindungsabbruch zurückkommen
 const DISCOVERY_ASK := "HEXCOMMAND?"
 const SNAP_INTERVAL := 0.1     # Einheiten 10× pro Sekunde
 const GRID_INTERVAL := 0.3     # Feldbesitz und Sicht etwa 3× pro Sekunde
@@ -58,7 +59,7 @@ static func make_snapshot(g: GameState, pid: int, with_grid: bool, events: Array
 	var p: PlayerState = g.players[pid]
 	var pl: Array = []
 	for q in g.players:
-		pl.append([q.income, q.tiles, q.res_tiles, q.percent, q.alive, q.left])
+		pl.append([q.income, q.tiles, q.res_tiles, q.percent, q.alive, q.left, q.away_t])
 	var tlist := types()
 	var ids := PackedInt32Array()
 	var ints := PackedInt32Array()      # Typ, Besitzer, Feld, Auto-Modus, Verband
@@ -117,6 +118,7 @@ static func apply_snapshot(g: GameState, pid: int, d: Dictionary) -> void:
 		q.percent = a[3]
 		q.alive = a[4]
 		q.left = a[5]
+		q.away_t = a[6] if a.size() > 6 else 0.0
 	var me: PlayerState = g.players[pid]
 	me.credits = d["cr"]
 	var m: Array = d["me"]

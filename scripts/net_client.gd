@@ -25,13 +25,23 @@ var game: GameState
 var pid := -1
 var address := ""
 var build := NetProto.build_id()   # in Tests überschreibbar
+var host := ""
+var port := 0
+## Schlüssel für den Wiedereinstieg ins laufende Spiel nach Verbindungsabbruch
+var token := ""
+
+const SETTINGS_FILE := "user://settings.cfg"
 var _was_connected := false
 var _error := ""
 
 
-func connect_to(host: String, port: int, name_: String) -> Error:
+func connect_to(host_: String, port_: int, name_: String) -> Error:
 	player_name = name_
+	host = host_
+	port = port_
 	address = "%s:%d" % [host, port]
+	if token == "":
+		token = load_rejoin(address)   # nach Absturz/Neustart des Spiels
 	# Namen bevorzugt als IPv4 auflösen: der Server ist über IPv6 nicht überall erreichbar
 	var target := host
 	if not host.is_valid_ip_address():
@@ -122,7 +132,35 @@ func _process(_delta: float) -> void:
 
 func _on_connected() -> void:
 	_was_connected = true
-	send("hello", {"name": player_name, "version": NetProto.VERSION, "build": build})
+	# Abbrüche schneller erkennen (Standard bis 30 s)
+	peer.get_peer(1).set_timeout(32, 3000, 8000)
+	send("hello", {"name": player_name, "version": NetProto.VERSION, "build": build, "rejoin": token})
+
+
+# ---------------------------------------------------------------- Wiedereinstieg
+
+static func save_rejoin(addr: String, tk: String) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_FILE)
+	cfg.set_value("rejoin", "address", addr)
+	cfg.set_value("rejoin", "token", tk)
+	cfg.set_value("rejoin", "time", Time.get_unix_time_from_system())
+	cfg.save(SETTINGS_FILE)
+
+
+static func load_rejoin(addr: String) -> String:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_FILE) != OK or cfg.get_value("rejoin", "address", "") != addr:
+		return ""
+	if Time.get_unix_time_from_system() - float(cfg.get_value("rejoin", "time", 0.0)) > NetProto.REJOIN_SECS + 30.0:
+		return ""
+	return String(cfg.get_value("rejoin", "token", ""))
+
+
+## Spiel vorbei oder verlassen: kein Wiedereinstieg mehr
+func clear_rejoin() -> void:
+	token = ""
+	save_rejoin("", "")
 
 
 func _on_lost() -> void:
@@ -155,7 +193,12 @@ func _handle(type: String, d) -> void:
 			lobby_changed.emit(lobby)
 		"chat":
 			chat_received.emit(String(d["name"]), String(d["text"]), d["color"])
+		"rejoin_failed":
+			clear_rejoin()
 		"start":
+			token = String(d.get("token", ""))
+			if token != "":
+				save_rejoin(address, token)
 			pid = int(d["pid"])
 			game_started.emit(d["cfg"], pid)
 		"snap":
@@ -174,4 +217,5 @@ func _handle(type: String, d) -> void:
 				if d.has("stats") and d["stats"] is Dictionary:
 					game.apply_stats(d["stats"])
 				game.game_over.emit(game.winner)
+			clear_rejoin()
 			game_ended.emit(int(d["team"]))

@@ -230,7 +230,7 @@ func attach_net(c: NetClient) -> void:
 	root.add_child(chat_edit)
 	var leave := Button.new()
 	leave.text = "Spiel verlassen"
-	leave.tooltip_text = "Du scheidest aus, deine Einheiten bleiben stehen."
+	leave.tooltip_text = "Du scheidest aus: deine Einheiten und Gebäude verschwinden, deine Felder zählen weiter für dein Team."
 	leave.pressed.connect(main.leave_game)
 	bars_box.get_parent().add_child(leave)
 	_on_chat("", "Enter: Chat an alle", Color.GRAY)
@@ -278,6 +278,9 @@ func _on_chat(nm: String, text: String, col: Color) -> void:
 
 func _on_net_lost(reason: String) -> void:
 	if game == null or not game.running:
+		return
+	if client != null and client.token != "":
+		main.mp_reconnect(reason)   # 60 s Zeit für den Wiedereinstieg
 		return
 	game.running = false
 	_end_screen("VERBINDUNG GETRENNT", Color(1, 0.6, 0.3), reason, "Zum Hauptmenü")
@@ -505,7 +508,7 @@ func _process(_delta: float) -> void:
 	for k in game.players.size():
 		var pl: PlayerState = game.players[k]
 		var tag := "[T%d] " % (pl.team + 1) if pl.team < 10 and game.remote else ""
-		bars[k]["l"].text = "%s%s %.1f %%%s" % [tag, pl.pname, pl.percent, " (weg)" if pl.left else ""]
+		bars[k]["l"].text = "%s%s %.1f %%%s" % [tag, pl.pname, pl.percent, " (weg)" if pl.left else (" (getrennt, %d s)" % ceili(pl.away_t) if pl.away_t > 0.0 else "")]
 		bars[k]["pb"].value = pl.percent / game.win_percent * 100.0
 	for item in item_buttons.keys():
 		_update_item_button(p, item)

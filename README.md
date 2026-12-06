@@ -19,7 +19,8 @@ Im Startmenü auf **Mehrspieler (LAN / Internet)**.
 - **Räume:** Nach dem Verbinden erscheint die Liste der Spiele auf dem Server. „Neues Spiel eröffnen“ (optional mit Passwort, 🔒 in der Liste) oder ein offenes per Doppelklick betreten. Bis zu 8 Räume spielen gleichzeitig und unabhängig; ein Raum verschwindet, sobald niemand mehr drin ist. Beim LAN-Spiel eröffnet der Gastgeber automatisch einen Raum.
 - **Lobby (pro Raum):** bis zu 4 Plätze, Menschen oder KI. Jeder wählt Farbe, Fraktion und Team, der Spielleiter (★, wer zuerst da war) fügt KI hinzu, wählt Karte und Siegziel und startet, sobald alle „Bereit“ sind. Chat in der Lobby und im Spiel (Enter).
 - **Teams:** gleiche Teamnummer = verbündet. Verbündete sehen gemeinsam, ihre Eroberungskraft auf einem Feld zählt zusammen (das Feld bekommt der Stärkste), man darf auf Feldern von Verbündeten bauen und der Kartenanteil des Teams zählt für den Sieg. „allein“ = jeder gegen jeden.
-- **Verbindung weg / Spiel verlassen:** Der Spieler scheidet aus, seine Einheiten bleiben stehen und wehren sich, seine Felder zählen weiter für sein Team.
+- **Verbindung weg:** Das Spiel läuft weiter, die Einheiten des Spielers bleiben stehen und wehren sich, seine Produktion ruht; alle sehen einen Countdown. Sein Spiel verbindet sich 60 s lang von selbst neu und er spielt weiter (auch nach einem Neustart des Spiels: einfach wieder mit dem Server verbinden). Kommt er nicht rechtzeitig zurück, scheidet er aus: Einheiten und Gebäude verschwinden, seine Felder zählen weiter für sein Team, bis Gegner sie erobern.
+- **Spiel verlassen:** Wer freiwillig geht, scheidet sofort auf dieselbe Weise aus.
 - **Spielende:** Statistik pro Spieler (Felder erobert/verloren, Einheiten gebaut/verloren, Abschüsse, Gebäude, Einnahmen) und ein Diagramm des Kartenanteils über die Zeit – auch im Einzelspiel.
 - Der Server rechnet das Spiel, die Spieler schicken nur Befehle und bekommen 10× pro Sekunde den Stand, den ihr Team sieht (etwa 30–40 KB/s pro Spieler). Pause gibt es nur im Einzelspiel.
 
@@ -121,4 +122,4 @@ KI-gegen-KI-Test:
 godot --headless --path /home/daniel/HexConquer --script res://tools/sim_test.gd
 ```
 
-Weitere Tests: `tools/team_test.gd` (2 gegen 2), `tools/net_test.gd` (Server, Räume mit Passwort und drei Clients in einem Prozess). Zum Ausprobieren mit Grafik: `godot --path /home/daniel/HexConquer -- --mp-autostart` eröffnet ein LAN-Spiel gegen die KI und startet es sofort.
+Weitere Tests: `tools/team_test.gd` (2 gegen 2), `tools/rejoin_test.gd` (Verbindungsabbruch, Rückkehr, Ausscheiden), `tools/net_test.gd` (Server, Räume mit Passwort und drei Clients in einem Prozess). Zum Ausprobieren mit Grafik: `godot --path /home/daniel/HexConquer -- --mp-autostart` eröffnet ein LAN-Spiel gegen die KI und startet es sofort.
