@@ -61,6 +61,7 @@ Download für Freunde: https://github.com/dasistdaniel/HexCommand/releases/lates
 
 - **Eroberung:** Einheiten auf einem Feld nehmen es ein. Es zählt die Eroberungskraft (Kraft × verbleibende Lebenspunkte). Die stärkste Seite bewegt die Kontrolle, umso schneller, je größer ihr Vorsprung ist. Gegnerische Felder fallen zuerst auf neutral, dann gehören sie dir.
 - **Platz:** 20 Punkte pro Feld. Infanterie belegt 1 Punkt, Buggy 4, Panzer, Artillerie und Baufahrzeug 5.
+- **Luft:** Der Flugplatz (braucht die Waffenfabrik) baut Hubschrauber. Sie fliegen über Wasser, Berge und Wald, belegen keinen Platz auf den Feldern und erobern nichts. Treffen können sie nur Raketentrupp, Geschützturm, Flakpanzer und andere Hubschrauber; Schützen, Scharfschützen, Buggys, Panzer und Artillerie kommen nicht nach oben. Der Flakpanzer (Waffenfabrik) ist die günstige Antwort.
 - **Besondere Einheiten:** Der Scharfschütze sieht 6 Felder weit und trifft Infanterie auf 3 Felder, ist gegen Fahrzeuge und Gebäude aber fast wirkungslos. Die Artillerie reicht 4 Felder (weiter als ein Geschützturm) und ist stark gegen Gebäude, kann aber Nachbarfelder nicht beschießen und trifft Einheiten nur, wenn jemand sie sieht.
 - **Einkommen:** jedes eigene Feld 0,15 $/s, Rohstofffelder (Kristalle) 3 $/s.
 - **Bauen:** nur auf eigenen, voll eroberten Feldern im Umkreis von 4 Feldern um einen Bauhof. Gebäude halten ihr Feld.

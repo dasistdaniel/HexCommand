@@ -127,7 +127,7 @@ func step(dt: float) -> void:
 		ai.update(dt)
 	for p in players:
 		if p.alive and p.away_t <= 0.0:   # Verbindung weg: Produktion ruht
-			for cat in ["bld", "inf", "veh"]:
+			for cat in Defs.CATS:
 				_update_queue(p, cat, dt)
 	_income_t += dt
 	if _income_t >= 1.0:
@@ -209,7 +209,7 @@ func is_visible_to(e: Entity, pid: int) -> bool:
 	var v: int = p.visible[e.hex]
 	if v == 0:
 		return false
-	if grid.terrain[e.hex] == Defs.T_FOREST and v < 2:
+	if grid.terrain[e.hex] == Defs.T_FOREST and v < 2 and not e.is_air():
 		return false
 	return true
 
@@ -318,7 +318,7 @@ func _exec(c: Dictionary) -> void:
 			if t == null or allied(t.owner_id, pid):
 				return
 			for u in _owned_units(pid, c["units"]):
-				if float(u.def["dmg"]) > 0.0:
+				if float(u.def["dmg"]) > 0.0 and _can_hit(u, t):
 					u.order = {"type": "attack", "target": t.id}
 					u.repath_t = 0.0
 		"stop":
@@ -354,9 +354,22 @@ func _cmd_move(pid: int, ids: Array, hx: int, amove: bool) -> void:
 	if units.is_empty() or hx < 0 or hx >= grid.n:
 		return
 	var dests := _distribute(units, hx)
+	var air_n := 0
+	for u in units:
+		if u.is_air():
+			air_n += 1
+	var fliers := 0
 	for u in units:
 		u.order = {"type": "amove" if amove else "move"}
 		u.target_id = 0
+		if u.is_air():
+			# mehrere Flieger über demselben Feld: im Kreis verteilt, bei vielen in zwei Ringen
+			if air_n == 1:
+				u.slot = Vector2.ZERO
+			else:
+				var ring := 0.6 if fliers < 6 else 1.25
+				u.slot = Vector2.from_angle(TAU * fliers / float(mini(air_n, 6))) * ring
+			fliers += 1
 		_move_to(u, dests[u.id])
 
 
@@ -391,6 +404,8 @@ func _distribute(units: Array, hx: int) -> Dictionary:
 	for u in sorted:
 		var s := int(u.def["slots"])
 		out[u.id] = hx
+		if u.is_air():
+			continue   # fliegt genau zum Ziel, egal welches Gelände
 		for c in cands:
 			if free[c] >= s:
 				free[c] -= s
@@ -525,6 +540,9 @@ func _enemy_on(hx: int, pid: int) -> bool:
 
 func _move_to(u: Entity, dest: int) -> void:
 	u.goal = dest
+	if u.is_air():
+		u.path = [dest]   # Luftlinie; wird bei Ankunft geleert
+		return
 	var start := u.next_hex if u.next_hex >= 0 else u.hex
 	u.path = grid.find_path(start, dest)
 	u.wait_t = 0.0
@@ -648,6 +666,8 @@ func _spawn_produced(p: PlayerState, item: String) -> bool:
 	if hx < 0:
 		return false
 	var u := spawn_unit(p.id, item, hx, b.pos)
+	if u.is_air():
+		_move_to(u, hx)   # hebt vom Flugplatz ab und schwebt daneben
 	p.stats["units"] += 1
 	var joined := false
 	if p.prod_squad > 0 and float(d["power"]) > 0.0:
@@ -740,10 +760,33 @@ func _update_unit(u: Entity, dt: float) -> void:
 		_deploy(u)
 		return
 
-	_advance(u, dt, not hold)
+	if u.is_air():
+		_advance_air(u, dt, not hold)
+	else:
+		_advance(u, dt, not hold)
 
 	if (ot == "move" or ot == "amove") and u.next_hex < 0 and u.path.is_empty():
 		u.order = {}
+
+
+## Flieger: Luftlinie zum Ziel über jedes Gelände, ohne Platz auf den Feldern zu belegen
+func _advance_air(u: Entity, dt: float, allow_step: bool) -> void:
+	if allow_step and not u.path.is_empty():
+		var c := grid.center(u.goal)
+		var to := Vector3(c.x + u.slot.x - u.pos.x, 0.0, c.z + u.slot.y - u.pos.z)
+		var d := to.length()
+		var st := float(u.def["speed"]) * Defs.HEX_W * dt
+		if d <= st:
+			u.pos.x += to.x
+			u.pos.z += to.z
+			u.path.clear()
+		else:
+			u.pos += to / d * st
+			u.facing = atan2(to.x, to.z)
+		var h := grid.pick(u.pos.x, u.pos.z)
+		if h >= 0:
+			u.hex = h
+	u.pos.y = lerpf(u.pos.y, grid.top_y(u.hex) + Defs.FLY_HEIGHT, 0.12)
 
 
 func _advance(u: Entity, dt: float, allow_step: bool) -> void:
@@ -862,8 +905,15 @@ func _effective_range(src: Entity, t: Entity) -> int:
 
 
 func _in_range(src: Entity, t: Entity) -> bool:
+	if not _can_hit(src, t):
+		return false
 	var d := grid.dist(src.hex, t.hex)
 	return d <= _effective_range(src, t) and d >= int(src.def.get("min_range", 0))
+
+
+## Fliegende Ziele trifft nur, wer Luftabwehr hat
+func _can_hit(src: Entity, t: Entity) -> bool:
+	return not t.is_air() or src.def.get("aa", false)
 
 
 func _current_target(src: Entity, dt: float) -> Entity:
@@ -908,7 +958,7 @@ func _find_target(src: Entity) -> Entity:
 
 func _fire(src: Entity, t: Entity) -> void:
 	src.aim = atan2(t.pos.x - src.pos.x, t.pos.z - src.pos.z)
-	if src.is_infantry():
+	if src.is_infantry() or src.is_air():
 		src.facing = src.aim
 	if src.cooldown > 0.0:
 		return
@@ -932,7 +982,7 @@ func _damage(t: Entity, dmg: float, src: Entity) -> void:
 			message.emit(t.owner_id, "Unsere Basis wird angegriffen!")
 			announce.emit(t.owner_id, "base_attack", t.hex)
 	elif t.order.is_empty() and float(t.def["dmg"]) > 0.0 and not _in_range(t, src) and src.kind == "unit" \
-			and grid.dist(t.hex, src.hex) >= int(t.def.get("min_range", 0)):
+			and _can_hit(t, src) and grid.dist(t.hex, src.hex) >= int(t.def.get("min_range", 0)):
 		t.order = {"type": "attack", "target": src.id}
 		t.repath_t = 0.0
 	if t.hp <= 0.0 and not t.dead:
@@ -1099,8 +1149,8 @@ func player_left(pid: int, reason := "hat das Spiel verlassen") -> void:
 	p.left = true
 	p.alive = false
 	p.away_t = 0.0
-	for cat in ["bld", "inf", "veh"]:
-		p.queues[cat] = {"item": "", "progress": 0.0, "ready": false, "list": []}
+	for cat in Defs.CATS:
+		p.queues[cat] ={"item": "", "progress": 0.0, "ready": false, "list": []}
 	for e in ents.values():
 		if e.owner_id == pid:
 			_remove(e)

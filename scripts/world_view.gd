@@ -396,6 +396,9 @@ func _sync_entities(delta: float) -> void:
 		var tur := nd.get_node_or_null("Turret") as Node3D
 		if tur != null:
 			tur.rotation.y = lerp_angle(tur.rotation.y, e.aim - nd.rotation.y, k)
+		var rotor := nd.get_node_or_null("Rotor") as Node3D
+		if rotor != null:
+			rotor.rotation.y += delta * 28.0
 		var sel := nd.get_node_or_null("Sel") as Node3D
 		if sel != null:
 			sel.visible = selected.has(e.id)
@@ -566,6 +569,50 @@ func _make_unit(root: Node3D, type: String, col: Color, fac: int) -> void:
 			# langes, steil angestelltes Rohr
 			_add(gun, _cyl(0.028, 0.034, 0.62, 8), metal, Vector3(0, 0.17, 0.26), Vector3(PI / 2 - 0.5, 0, 0))
 			_add(gun, _cyl(0.04, 0.04, 0.06, 8), metal, Vector3(0, 0.31, 0.52), Vector3(PI / 2 - 0.5, 0, 0))
+		"flak":
+			for x in [-0.16, 0.16]:
+				for z in [-0.16, 0.0, 0.16]:
+					_add(root, _cyl(0.06, 0.06, 0.06, 10), metal, Vector3(x, 0.06, z), Vector3(0, 0, PI / 2))
+			if fac == 0:
+				_add(root, _box(0.28, 0.1, 0.48), body, Vector3(0, 0.14, 0))
+			else:
+				var fh := _add(root, _sphere(0.24), body, Vector3(0, 0.14, 0))
+				fh.scale = Vector3(0.62, 0.36, 1.0)
+			var ft := Node3D.new()
+			ft.name = "Turret"
+			ft.position = Vector3(0, 0.24, -0.02)
+			root.add_child(ft)
+			_add(ft, _cyl(0.1, 0.12, 0.08, 8), dark, Vector3.ZERO)
+			# Zwillingsrohre, nach oben gerichtet
+			for x in [-0.05, 0.05]:
+				_add(ft, _cyl(0.014, 0.014, 0.34, 6), metal, Vector3(x, 0.1, 0.13), Vector3(PI / 2 - 0.7, 0, 0))
+			_add(ft, _box(0.16, 0.05, 0.05), dark, Vector3(0, 0.03, 0.02))
+		"heli":
+			var glass := _mat(Color(0.15, 0.2, 0.26))
+			if fac == 0:
+				_add(root, _box(0.2, 0.17, 0.36), body, Vector3(0, 0.02, 0.02))
+				_add(root, _box(0.16, 0.12, 0.14), glass, Vector3(0, 0.03, 0.24))
+			else:
+				var hb := _add(root, _sphere(0.2), body, Vector3(0, 0.02, 0.04))
+				hb.scale = Vector3(0.6, 0.5, 1.05)
+				var hg := _add(root, _sphere(0.1), glass, Vector3(0, 0.04, 0.2))
+				hg.scale = Vector3(0.85, 0.7, 1.0)
+			_add(root, _box(0.05, 0.05, 0.42), dark, Vector3(0, 0.05, -0.34))        # Heckausleger
+			_add(root, _box(0.02, 0.14, 0.07), dark, Vector3(0, 0.12, -0.53))        # Seitenleitwerk
+			_add(root, _box(0.012, 0.16, 0.03), metal, Vector3(0.035, 0.1, -0.5))    # Heckrotor
+			_add(root, _box(0.36, 0.02, 0.07), dark, Vector3(0, -0.02, 0.0))         # Stummelflügel
+			for x in [-0.17, 0.17]:
+				_add(root, _cyl(0.025, 0.025, 0.16, 6), metal, Vector3(x, -0.05, 0.02), Vector3(PI / 2, 0, 0))
+			for x in [-0.09, 0.09]:
+				_add(root, _box(0.015, 0.015, 0.34), metal, Vector3(x, -0.12, 0.02))   # Kufen
+			_add(root, _box(0.02, 0.02, 0.1), metal, Vector3(0, -0.07, 0.28))        # Bugkanone
+			_add(root, _cyl(0.018, 0.018, 0.08, 6), metal, Vector3(0, 0.13, 0.02))
+			var rotor := Node3D.new()
+			rotor.name = "Rotor"
+			rotor.position = Vector3(0, 0.17, 0.02)
+			root.add_child(rotor)
+			_add(rotor, _box(0.86, 0.008, 0.045), metal, Vector3.ZERO)
+			_add(rotor, _box(0.045, 0.008, 0.86), metal, Vector3.ZERO)
 		"baufahrzeug":
 			for x in [-0.22, 0.22]:
 				_add(root, _box(0.1, 0.12, 0.7), metal, Vector3(x, 0.06, 0))
@@ -617,6 +664,24 @@ func _make_building(root: Node3D, type: String, col: Color, fac: int) -> void:
 			_add(root, _box(0.5, 0.32, 0.02), _mat(Color(0.12, 0.12, 0.12)), Vector3(0, 0.22, 0.44))
 			for x in [-0.35, -0.15]:
 				_add(root, _cyl(0.06, 0.07, 0.5, 8), metal, Vector3(x, 0.8, -0.25))
+		"flugplatz":
+			var pad := _mat(Color(0.2, 0.21, 0.23))
+			var mark := _mat(Color(0.92, 0.9, 0.75))
+			_add(root, _cyl(0.5, 0.5, 0.03, 6 if fac == 0 else 24), pad, Vector3(0.12, 0.075, 0.1))
+			# Landemarkierung H
+			for x in [-0.1, 0.1]:
+				_add(root, _box(0.045, 0.01, 0.28), mark, Vector3(0.12 + x, 0.095, 0.1))
+			_add(root, _box(0.2, 0.01, 0.045), mark, Vector3(0.12, 0.095, 0.1))
+			# Kontrollturm
+			if fac == 0:
+				_add(root, _box(0.2, 0.5, 0.2), body, Vector3(-0.52, 0.3, -0.4))
+				_add(root, _box(0.28, 0.12, 0.28), light, Vector3(-0.52, 0.61, -0.4))
+				_add(root, _box(0.3, 0.03, 0.3), dark, Vector3(-0.52, 0.685, -0.4))
+			else:
+				_add(root, _cyl(0.09, 0.12, 0.5, 12), body, Vector3(-0.52, 0.3, -0.4))
+				_add(root, _sphere(0.17, 0.2, true), light, Vector3(-0.52, 0.55, -0.4))
+			_add(root, _cyl(0.012, 0.012, 0.3, 6), metal, Vector3(-0.52, 0.85, -0.4))
+			_add(root, _box(0.34, 0.14, 0.22), dark, Vector3(-0.2, 0.12, -0.52))   # Hangar
 		"turm":
 			_add(root, _cyl(0.28, 0.34, 0.36, 8 if fac == 0 else 16), concrete, Vector3(0, 0.24, 0))
 			var tur := Node3D.new()

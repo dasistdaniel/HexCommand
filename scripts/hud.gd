@@ -350,15 +350,17 @@ func _build_build_panel() -> void:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 8)
 	side.add_child(vb)
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 4)
+	var tabs := GridContainer.new()
+	tabs.columns = 2
+	tabs.add_theme_constant_override("h_separation", 4)
+	tabs.add_theme_constant_override("v_separation", 4)
 	vb.add_child(tabs)
-	for c in [["bld", "Gebäude"], ["inf", "Infanterie"], ["veh", "Fahrzeuge"]]:
-		var tb := _hud_button(c[1], "", true)
+	for c in Defs.CATS:
+		var tb := _hud_button(Defs.CAT_NAMES[c], "", true)
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tb.pressed.connect(_set_cat.bind(c[0]))
+		tb.pressed.connect(_set_cat.bind(c))
 		tabs.add_child(tb)
-		tab_buttons[c[0]] = tb
+		tab_buttons[c] = tb
 	grid_box = GridContainer.new()
 	grid_box.columns = 2
 	grid_box.add_theme_constant_override("h_separation", 6)
@@ -1019,7 +1021,7 @@ func close_pause_menu() -> void:
 # ---------------------------------------------------------------- Verbandsleiste
 
 const SHORT := {"schuetze": "Sch", "raketen": "Rak", "buggy": "Bug", "panzer": "Pz", "baufahrzeug": "Bau",
-	"scharf": "Ssz", "artillerie": "Art"}
+	"scharf": "Ssz", "artillerie": "Art", "flak": "Flk", "heli": "Hel"}
 
 
 func _build_squad_bar() -> void:

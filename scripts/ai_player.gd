@@ -75,8 +75,9 @@ func _build(p: PlayerState) -> void:
 			if hx >= 0:
 				_cmd({"type": "place", "item": q["item"], "hex": hx})
 		return
-	var want := {"kaserne": 1, "fabrik": 1, "turm": mini(5, 1 + int(game.time / 100.0))}
-	for item in ["kaserne", "fabrik", "turm"]:
+	var want := {"kaserne": 1, "fabrik": 1, "turm": mini(5, 1 + int(game.time / 100.0)),
+		"flugplatz": 1 if game.time > 240.0 and p.counts.get("turm", 0) >= 2 else 0}
+	for item in ["kaserne", "fabrik", "flugplatz", "turm"]:
 		if p.counts.get(item, 0) < want[item] and game.can_build(p, item) == "":
 			if p.credits >= float(Defs.BUILDINGS[item]["cost"]) * 0.5:
 				_cmd({"type": "queue", "item": item})
@@ -114,6 +115,19 @@ func _produce(p: PlayerState) -> void:
 	if game.can_build(p, "schuetze") == "" and qi["list"].size() < 3 and p.credits > 150.0:
 		var ri := rng.randf()
 		_cmd({"type": "queue", "item": "raketen" if ri < 0.3 else ("scharf" if ri < 0.42 else "schuetze")})
+	# Hubschrauber: höchstens drei; dafür wird zeitweise auf Fahrzeuge verzichtet und gespart
+	var qa: Dictionary = p.queues["air"]
+	if game.can_build(p, "heli") == "" and qa["item"] == "":
+		var helis := 0
+		for u in _my_units():
+			if u.is_air():
+				helis += 1
+		if helis < 3:
+			if p.credits >= float(Defs.UNITS["heli"]["cost"]):
+				_cmd({"type": "queue", "item": "heli"})
+				return
+			if int(game.time / 40.0) % 2 == 0:
+				return
 	var qv: Dictionary = p.queues["veh"]
 	if game.can_build(p, "panzer") != "" or qv["list"].size() >= 2:
 		return
@@ -126,8 +140,21 @@ func _produce(p: PlayerState) -> void:
 			_cmd({"type": "queue", "item": "baufahrzeug"})
 		return
 	if p.credits > 600.0:
+		# Flak, wenn der Gegner mehr Flieger hat als wir Luftabwehr auf Rädern
+		var enemy_air := 0
+		var my_flak := 0
+		for e in game.ents.values():
+			if e.kind != "unit":
+				continue
+			if e.owner_id == pid and e.type == "flak":
+				my_flak += 1
+			elif e.is_air() and not game.allied(e.owner_id, pid):
+				enemy_air += 1
 		var rv := rng.randf()
-		_cmd({"type": "queue", "item": "panzer" if rv < 0.5 else ("artillerie" if rv < 0.68 else "buggy")})
+		if enemy_air > my_flak * 2:
+			_cmd({"type": "queue", "item": "flak"})
+		else:
+			_cmd({"type": "queue", "item": "panzer" if rv < 0.5 else ("artillerie" if rv < 0.68 else "buggy")})
 
 
 # ---------------------------------------------------------------- Armee
@@ -174,6 +201,20 @@ func _army(p: PlayerState) -> void:
 	var idle: Array = []
 	for u in mine:
 		if not u.order.is_empty() or u.next_hex >= 0 or not u.path.is_empty():
+			continue
+		if u.is_air():
+			# Flieger erobern nicht: sie jagen die nächste Einheit ohne Luftabwehr, sonst die Basis
+			var prey := -1
+			var prey_s := INF
+			for en in enemies:
+				var s := float(g.dist(u.hex, en.hex)) + (8.0 if en.def.get("aa", false) else 0.0)
+				if s < prey_s:
+					prey_s = s
+					prey = en.hex
+			if prey < 0:
+				prey = _enemy_base()
+			if prey >= 0 and g.dist(u.hex, prey) > 1:
+				_cmd({"type": "move", "units": [u.id], "hex": prey, "amove": true})
 			continue
 		if not game.allied(g.tile_owner[u.hex], pid) or g.control[u.hex] < 100.0:
 			continue

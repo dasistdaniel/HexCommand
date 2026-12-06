@@ -301,7 +301,7 @@ func _command(sp: Vector2) -> void:
 		for id in view.selected.keys():
 			var b: Entity = game.ents.get(id)
 			if b != null and b.kind == "building" and b.owner_id == pid:
-				for cat in ["inf", "veh"]:
+				for cat in ["inf", "veh", "air"]:
 					if Defs.PRODUCER[cat] == b.type:
 						game.submit_command({"type": "rally", "player": pid, "cat": cat, "hex": hx})
 						view.marker(hx, Color(1, 1, 0.3))

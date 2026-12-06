@@ -35,5 +35,9 @@ func is_unit() -> bool:
 	return kind == "unit"
 
 
+func is_air() -> bool:
+	return def.get("air", false)
+
+
 func is_infantry() -> bool:
 	return kind == "unit" and def.get("armor", "") == "inf"

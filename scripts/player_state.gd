@@ -19,7 +19,7 @@ var team := 0          # Spieler mit gleichem Team sind verbündet
 var left := false      # hat das Mehrspieler-Spiel verlassen
 var away_t := 0.0      # Verbindung weg: Sekunden bis zum Ausscheiden (0 = da)
 var queues: Dictionary = {}
-var rally: Dictionary = {"inf": -1, "veh": -1}
+var rally: Dictionary = {"inf": -1, "veh": -1, "air": -1}
 var new_auto := 0      # Auto-Modus für neu produzierte Einheiten
 var prod_group := 0    # gemeinsame Auto-Gruppe neuer Einheiten
 var prod_squad := 0    # Verband, dem neue Einheiten als Verstärkung beitreten (0 = keiner)
@@ -37,7 +37,7 @@ func _init(pid: int, player_name: String, col: Color, fac: int, ai: bool, tile_c
 	color = col
 	faction = fac
 	is_ai = ai
-	for cat in ["bld", "inf", "veh"]:
+	for cat in Defs.CATS:
 		queues[cat] = {"item": "", "progress": 0.0, "ready": false, "list": []}
 	visible.resize(tile_count)
 	visible.fill(0)
