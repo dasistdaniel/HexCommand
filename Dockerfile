@@ -1,4 +1,4 @@
-# HexConquer-Spielserver (ohne Grafik). Bauen und starten: siehe docker-compose.yml / README.md
+# HexCommand-Spielserver (ohne Grafik). Bauen und starten: siehe docker-compose.yml / README.md
 FROM debian:bookworm-slim
 
 ARG GODOT_VERSION=4.7.2
@@ -20,6 +20,6 @@ USER hex
 # Klassen registrieren (.godot-Cache), damit der Server sofort startet
 RUN godot --headless --path /app --import > /tmp/import.log 2>&1; test -f /app/.godot/global_script_class_cache.cfg || (cat /tmp/import.log; exit 1)
 
-ENV HEX_PORT=7777 HEX_NAME="HexConquer-Server"
+ENV HEX_PORT=7777 HEX_NAME="HexCommand-Server"
 EXPOSE 7777/udp
 CMD ["sh", "-c", "exec godot --headless --path /app -- --server --port=${HEX_PORT} --name=\"${HEX_NAME}\""]

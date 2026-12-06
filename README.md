@@ -1,4 +1,4 @@
-# HexConquer
+# HexCommand
 
 Echtzeit-Strategie in Godot 4 auf einem Hexfeld-Raster. Ziel: einen eingestellten Anteil der Karte erobern und halten.
 
@@ -41,14 +41,14 @@ godot --headless --path /home/daniel/HexConquer -- --server --port=7777 --name="
 
 ```bash
 cd /home/daniel/HexConquer
-godot --headless --path . --export-release "Windows" build/windows/HexConquer.exe
-godot --headless --path . --export-release "macOS" build/macos/HexConquer-macOS.zip
+godot --headless --path . --export-release "Windows" build/windows/HexCommand.exe
+godot --headless --path . --export-release "macOS" build/macos/HexCommand-macOS.zip
 ```
 
-Die Windows-Datei in eine Zip packen (`build/HexConquer-Windows.zip`) und zusammen mit `build/macos/HexConquer-macOS.zip` verschicken. Die Builds sind nicht signiert:
+Die Windows-Datei in eine Zip packen (`build/HexCommand-Windows.zip`) und zusammen mit `build/macos/HexCommand-macOS.zip` verschicken. Die Builds sind nicht signiert:
 
 - **Windows:** Beim ersten Start warnt SmartScreen → „Weitere Informationen“ → „Trotzdem ausführen“. Beim LAN-Spiel fragt die Windows-Firewall nach, ob das Spiel ins Netz darf → erlauben.
-- **macOS:** Zip entpacken, `HexConquer.app` in „Programme“ ziehen, dann **Rechtsklick → Öffnen** (zweimal bestätigen). Klappt das nicht: Terminal, `xattr -cr /Applications/HexConquer.app`.
+- **macOS:** Zip entpacken, `HexCommand.app` in „Programme“ ziehen, dann **Rechtsklick → Öffnen** (zweimal bestätigen). Klappt das nicht: Terminal, `xattr -cr /Applications/HexCommand.app`.
 
 Alle müssen denselben Stand haben wie der Server: nach Änderungen neu exportieren und den VPS-Server neu bauen.
 

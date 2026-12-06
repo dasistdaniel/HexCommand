@@ -58,7 +58,7 @@ func _arg(args: PackedStringArray, key: String, def: String) -> String:
 func _run_dedicated(args: PackedStringArray) -> void:
 	Engine.max_fps = 60   # ohne Grafik nicht unnötig Rechenzeit verbrauchen
 	var port := int(_arg(args, "port", OS.get_environment("HEX_PORT") if OS.get_environment("HEX_PORT") != "" else str(NetProto.PORT)))
-	var nm := _arg(args, "name", OS.get_environment("HEX_NAME") if OS.get_environment("HEX_NAME") != "" else "HexConquer-Server")
+	var nm := _arg(args, "name", OS.get_environment("HEX_NAME") if OS.get_environment("HEX_NAME") != "" else "HexCommand-Server")
 	local_server = NetServer.new()
 	add_child(local_server)
 	var err := local_server.start(port, nm)

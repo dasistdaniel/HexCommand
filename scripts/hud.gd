@@ -77,7 +77,7 @@ func show_menu() -> void:
 	panel.add_child(margin)
 
 	var title := Label.new()
-	title.text = "HexConquer"
+	title.text = "HexCommand"
 	title.add_theme_font_size_override("font_size", 40)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(title)

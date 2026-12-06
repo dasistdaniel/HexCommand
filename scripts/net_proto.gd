@@ -10,9 +10,9 @@ extends RefCounted
 const PORT := 7777
 const DISCOVERY_PORT := 7779
 const DEFAULT_SERVER := "hexcommand.ids-gaming.de:2612"   # vorbelegte Adresse im Mehrspieler-Menü
-const VERSION := 1
+const VERSION := 2
 const MAX_PLAYERS := 4
-const DISCOVERY_ASK := "HEXCONQUER?"
+const DISCOVERY_ASK := "HEXCOMMAND?"
 const SNAP_INTERVAL := 0.1     # Einheiten 10× pro Sekunde
 const GRID_INTERVAL := 0.3     # Feldbesitz und Sicht etwa 3× pro Sekunde
 const SIZES := [Vector2i(32, 24), Vector2i(44, 32), Vector2i(60, 44)]

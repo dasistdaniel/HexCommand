@@ -4,7 +4,7 @@ extends Node
 ## Läuft als eigener Prozess ohne Grafik (godot --headless -- --server) oder,
 ## beim LAN-Spiel, im Spiel des Gastgebers. Spieler sind immer Clients.
 
-var server_name := "HexConquer"
+var server_name := "HexCommand"
 var port := NetProto.PORT
 var peer: ENetMultiplayerPeer
 var udp: PacketPeerUDP
@@ -22,7 +22,7 @@ var _events: Array = []
 var _over_t := -1.0
 
 
-func start(p: int = NetProto.PORT, name_: String = "HexConquer") -> Error:
+func start(p: int = NetProto.PORT, name_: String = "HexCommand") -> Error:
 	port = p
 	server_name = name_
 	peer = ENetMultiplayerPeer.new()

@@ -2,10 +2,10 @@
 # Logs:                     docker compose logs -f
 # Spieler verbinden sich im Spiel unter „Mehrspieler“ mit <Server-Adresse>:2612
 services:
-  hexconquer:
+  hexcommand:
     build: .
-    image: hexconquer-server
-    container_name: hexconquer
+    image: hexcommand-server
+    container_name: hexcommand
     restart: unless-stopped
     environment:
       HEX_NAME: "HexCommand"
