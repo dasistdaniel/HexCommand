@@ -1,6 +1,7 @@
 class_name LobbyUI
 extends ColorRect
-## Mehrspieler-Menü (Name, Server-Adresse, LAN-Suche, LAN-Spiel eröffnen) und Lobby
+## Mehrspieler-Seite des Hauptmenüs (Name, Server-Adresse, LAN-Suche, LAN-Spiel eröffnen),
+## Raumliste und Lobby
 ## (Plätze mit Farbe/Fraktion/Team, KI, Einstellungen, Bereit, Start, Chat).
 
 const SETTINGS_FILE := "user://settings.cfg"
@@ -35,20 +36,12 @@ var title_label: Label
 
 
 func _ready() -> void:
-	color = Color(0.05, 0.07, 0.09, 0.9)
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
-	var panel := PanelContainer.new()
-	center.add_child(panel)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 22)
-	panel.add_child(margin)
+	# eingebettet in die rechte Seite des Hauptmenüs
+	color = Color(0, 0, 0, 0)
 	body = VBoxContainer.new()
 	body.add_theme_constant_override("separation", 10)
-	body.custom_minimum_size = Vector2(720, 0)
-	margin.add_child(body)
+	body.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(body)
 
 
 func _exit_tree() -> void:
@@ -65,8 +58,7 @@ func _clear() -> void:
 func _title(text: String) -> Label:
 	var t := Label.new()
 	t.text = text
-	t.add_theme_font_size_override("font_size", 30)
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.add_theme_font_size_override("font_size", 26)
 	body.add_child(t)
 	return t
 
@@ -132,13 +124,6 @@ func show_connect(msg: String = "") -> void:
 	ver.text = "Deine Version: %s" % NetProto.build_id()
 	ver.modulate = Color(0.6, 0.65, 0.7)
 	body.add_child(ver)
-	var back := Button.new()
-	back.text = "Zurück"
-	back.pressed.connect(func():
-		main.mp_leave()
-		hud.show_menu()
-		queue_free())
-	body.add_child(back)
 
 	if _udp == null:
 		_udp = PacketPeerUDP.new()
@@ -257,7 +242,6 @@ func show_rooms(msg: String = "") -> void:
 	_title("Server: %s" % client.server_name)
 	var info := Label.new()
 	info.text = "Verbunden mit %s – Spiel eröffnen oder einem offenen beitreten" % client.address
-	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	info.modulate = Color(0.75, 0.8, 0.85)
 	body.add_child(info)
 
@@ -371,7 +355,6 @@ func show_lobby() -> void:
 	title_label = _title("Lobby")
 	var info := Label.new()
 	info.text = "Verbunden mit %s" % client.address
-	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	info.modulate = Color(0.75, 0.8, 0.85)
 	body.add_child(info)
 
@@ -412,6 +395,12 @@ func show_lobby() -> void:
 
 	chat_log = RichTextLabel.new()
 	chat_log.custom_minimum_size = Vector2(0, 150)
+	chat_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var chat_bg := StyleBoxFlat.new()
+	chat_bg.bg_color = Color(0.07, 0.094, 0.118)
+	chat_bg.set_corner_radius_all(4)
+	chat_bg.set_content_margin_all(8)
+	chat_log.add_theme_stylebox_override("normal", chat_bg)
 	chat_log.scroll_following = true
 	chat_log.bbcode_enabled = true
 	body.add_child(chat_log)

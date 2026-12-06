@@ -12,7 +12,7 @@ Oder das Projekt im Godot-Editor öffnen und F5 drücken.
 
 ## Mehrspieler
 
-Im Startmenü auf **Mehrspieler (LAN / Internet)**.
+Im Hauptmenü auf **Mehrspieler**.
 
 - **LAN:** Einer klickt „LAN-Spiel eröffnen“, die anderen sehen das Spiel in der Liste und treten per Doppelklick bei. Mit aktiver Firewall (ufw) auf allen beteiligten Rechnern die UDP-Ports 7777–7789 fürs Heimnetz freigeben: `sudo ufw allow from 192.168.178.0/24 to any port 7777:7789 proto udp`. Spiele auf dem eigenen Rechner erscheinen auch ohne Freigabe.
 - **Internet:** Auf dem VPS läuft ein eigener Spielserver (siehe unten). Alle tragen dessen Adresse ein (`server.example.de` oder `1.2.3.4:7777`) und klicken „Verbinden“. Niemand braucht eine Portweiterleitung.
@@ -111,6 +111,7 @@ Baumenü: Linksklick = in Auftrag geben bzw. fertiges Gebäude platzieren, Recht
 | `scripts/net_server.gd`, `net_room.gd` | Spielserver: Verbindungen, Versionsprüfung, Räume; ein Raum = Lobby + Simulation |
 | `scripts/net_client.gd`, `net_proto.gd` | Client, Nachrichten und Snapshots |
 | `scripts/stats_chart.gd` | Verlaufsdiagramm auf dem Endbildschirm |
+| `scripts/main_menu.gd`, `game_settings.gd` | Hauptmenü (Einzelspieler, Mehrspieler, Einstellungen, Steuerung), gespeicherte Einstellungen |
 | `scripts/lobby_ui.gd` | Mehrspieler-Menü, LAN-Suche, Raumliste, Lobby mit Chat |
 | `scripts/world_view.gd` | 3D-Darstellung, Platzhalter-Modelle |
 | `scripts/camera_rig.gd`, `input_controller.gd`, `hud.gd` | Kamera, Eingabe, Oberfläche |

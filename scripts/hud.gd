@@ -1,6 +1,6 @@
 class_name Hud
 extends CanvasLayer
-## Startmenü, Spieloberfläche (Geld, Gebietsanteile, Baumenü, Auswahl) und Endbildschirm.
+## Spieloberfläche (Geld, Gebietsanteile, Baumenü, Auswahl) und Endbildschirm.
 
 var main: Node
 var audio: AudioManager
@@ -44,7 +44,6 @@ var client: NetClient
 var chat_box: VBoxContainer
 var chat_edit: LineEdit
 
-var _opts: Dictionary = {}
 
 
 func _ready() -> void:
@@ -57,131 +56,26 @@ func _ready() -> void:
 # ---------------------------------------------------------------- Startmenü
 
 func show_menu() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.05, 0.07, 0.09, 0.85)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(bg)
-	menu = bg
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.add_child(center)
-	var panel := PanelContainer.new()
-	center.add_child(panel)
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
-	panel.add_child(vb)
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 24)
-	vb.reparent(margin)
-	panel.add_child(margin)
-
-	var title := Label.new()
-	title.text = "HexCommand"
-	title.add_theme_font_size_override("font_size", 40)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(title)
-	var sub := Label.new()
-	sub.text = "Erobere Hexfelder. Wer zuerst den Zielanteil der Karte hält, gewinnt."
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(sub)
-
-	var gridc := GridContainer.new()
-	gridc.columns = 2
-	gridc.add_theme_constant_override("h_separation", 16)
-	gridc.add_theme_constant_override("v_separation", 8)
-	vb.add_child(gridc)
-	_opt(gridc, "p_fac", "Deine Fraktion", Defs.FACTIONS, 0)
-	_opt(gridc, "p_col", "Deine Farbe", Defs.COLOR_NAMES, 0)
-	_opt(gridc, "ai_fac", "KI-Fraktion", Defs.FACTIONS, 1)
-	_opt(gridc, "ai_col", "KI-Farbe", Defs.COLOR_NAMES, 1)
-	_opt(gridc, "ai_diff", "KI-Stärke", ["Leicht", "Normal", "Schwer"], 1)
-	_opt(gridc, "size", "Kartengröße", ["Klein (32×24)", "Mittel (44×32)", "Groß (60×44)"], 1)
-	_opt(gridc, "win", "Siegziel (Kartenanteil)", ["40 %", "50 %", "60 %", "70 %", "80 %"], 2)
-	_opt(gridc, "music", "Musik", ["Aus", "Leise", "Normal"], 2)
-	_opt(gridc, "voice", "Ansagen (Sprachausgabe)", ["An", "Aus"], 0)
-
-	var start := Button.new()
-	start.text = "Spiel starten"
-	start.custom_minimum_size = Vector2(0, 44)
-	start.pressed.connect(_on_start)
-	vb.add_child(start)
-	var mp := Button.new()
-	mp.text = "Mehrspieler (LAN / Internet)"
-	mp.custom_minimum_size = Vector2(0, 38)
-	mp.pressed.connect(func():
-		_apply_audio_opts()
-		show_lobby_ui().show_connect())
-	vb.add_child(mp)
-
-	var help := Label.new()
-	help.text = _help_text()
-	help.add_theme_font_size_override("font_size", 13)
-	help.modulate = Color(0.8, 0.85, 0.9)
-	vb.add_child(help)
+	if menu != null:
+		return
+	var m := MainMenu.new()
+	m.main = main
+	m.hud = self
+	m.audio = audio
+	root.add_child(m)
+	menu = m
 
 
-func _opt(parent: Control, key: String, label: String, items: Array, sel: int) -> void:
-	var l := Label.new()
-	l.text = label
-	parent.add_child(l)
-	var ob := OptionButton.new()
-	for it in items:
-		ob.add_item(it)
-	ob.select(sel)
-	ob.custom_minimum_size = Vector2(220, 0)
-	parent.add_child(ob)
-	_opts[key] = ob
-
-
-func _help_text() -> String:
-	return "Steuerung:  Linksklick/Ziehen = Auswählen  ·  Rechtsklick = Bewegen/Angreifen  ·  Doppelklick = alle gleichen Typs\n" \
-		+ "Mittlere Maustaste ziehen / WASD / Bildschirmrand = Schwenken  ·  Shift+Mitte oder Q/E = Drehen/Neigen  ·  Mausrad = Zoom\n" \
-		+ "G = Auto-Erobern (Aus/Defensiv/Offensiv/Aggressiv)  ·  F = Angriffsbewegung  ·  X = Stopp  ·  B = Baufahrzeug aufbauen\n" \
-		+ "Strg+1–9 = Gruppe  ·  H = zur Basis  ·  P = Pause  ·  Minikarte: Linksklick = Kamera, Rechtsklick = Einheiten schicken"
-
-
+## Einzelspiel mit den gespeicherten Einstellungen starten (Test: godot -- --autostart)
 func _on_start() -> void:
-	var sizes := [Vector2i(32, 24), Vector2i(44, 32), Vector2i(60, 44)]
-	var sz: Vector2i = sizes[_opts["size"].selected]
-	var pc: int = _opts["p_col"].selected
-	var ac: int = _opts["ai_col"].selected
-	if ac == pc:
-		ac = (pc + 1) % Defs.COLORS.size()
-	var cfg := {
-		"w": sz.x, "h": sz.y,
-		"seed": randi(),
-		"win": [40.0, 50.0, 60.0, 70.0, 80.0][_opts["win"].selected],
-		"players": [
-			{"name": "Du", "color": Defs.COLORS[pc], "faction": _opts["p_fac"].selected, "ai": false},
-			{"name": "KI", "color": Defs.COLORS[ac], "faction": _opts["ai_fac"].selected, "ai": true,
-				"difficulty": _opts["ai_diff"].selected},
-		],
-	}
-	_apply_audio_opts()
-	close_menu()
-	main.start_game(cfg)
-
-
-func _apply_audio_opts() -> void:
-	if audio != null and _opts.has("music"):
-		audio.set_music_level(_opts["music"].selected)
-		audio.voice_on = _opts["voice"].selected == 0
+	show_menu()
+	(menu as MainMenu).start_single()
 
 
 ## Mehrspieler-Menü/Lobby anzeigen (ersetzt das Startmenü)
 func show_lobby_ui() -> LobbyUI:
-	if menu != null:
-		menu.queue_free()
-		menu = null
-	if lobby == null:
-		lobby = LobbyUI.new()
-		lobby.main = main
-		lobby.hud = self
-		root.add_child(lobby)
-		lobby.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		if main.client != null:
-			lobby.bind_client(main.client)
+	show_menu()
+	lobby = (menu as MainMenu).open_multiplayer()
 	return lobby
 
 
@@ -189,9 +83,7 @@ func close_menu() -> void:
 	if menu != null:
 		menu.queue_free()
 		menu = null
-	if lobby != null:
-		lobby.queue_free()
-		lobby = null
+	lobby = null
 
 
 # ---------------------------------------------------------------- Mehrspieler im Spiel

@@ -34,11 +34,13 @@ var _thread: Thread
 var _speaking_until := 0.0
 var _voice_player: AudioStreamPlayer
 var _voice_clips: Dictionary = {}
+var _voice_volume := 80     # Lautstärke der System-Sprachausgabe (0–100)
 
 
 func _ready() -> void:
 	_ensure_bus("SFX", 0.0)
 	_ensure_bus("Music", 0.0)
+	_ensure_bus("Voice", 0.0)
 	sounds = SfxSynth.make_all()
 	for i in 20:
 		var p := AudioStreamPlayer.new()
@@ -48,11 +50,10 @@ func _ready() -> void:
 	_music = AudioStreamPlayer.new()
 	_music.bus = "Music"
 	add_child(_music)
-	set_music_level(music_level)
 	_voice_player = AudioStreamPlayer.new()
-	_voice_player.bus = "SFX"
-	_voice_player.volume_db = 2.0
+	_voice_player.bus = "Voice"
 	add_child(_voice_player)
+	apply_settings()
 	_load_voice_clips()
 	_thread = Thread.new()
 	_thread.start(_build_music)
@@ -88,10 +89,27 @@ func _music_ready(stream: AudioStreamWAV) -> void:
 		_music.play()
 
 
+## Lautstärken aus den gespeicherten Einstellungen übernehmen (0–100 je Regler)
+func apply_settings() -> void:
+	var master: float = GameSettings.get_v("audio/master")
+	var music: float = GameSettings.get_v("audio/music")
+	var voice: float = GameSettings.get_v("audio/voice")
+	AudioServer.set_bus_volume_db(0, GameSettings.db(master))
+	AudioServer.set_bus_mute(0, master <= 0.0)
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Music"), GameSettings.db(music) - 8.0)
+	var sfx_i := AudioServer.get_bus_index("SFX")
+	AudioServer.set_bus_volume_db(sfx_i, GameSettings.db(GameSettings.get_v("audio/sfx")))
+	AudioServer.set_bus_mute(sfx_i, float(GameSettings.get_v("audio/sfx")) <= 0.0)
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Voice"), GameSettings.db(voice) + 2.0)
+	voice_on = voice > 0.0
+	_voice_volume = int(voice * 0.9)
+	set_music_level(2 if music > 0.0 else 0)
+
+
+## 0 = stumm, sonst an (Taste M schaltet um); die Lautstärke kommt aus den Einstellungen
 func set_music_level(level: int) -> void:
 	music_level = level
 	var idx := AudioServer.get_bus_index("Music")
-	AudioServer.set_bus_volume_db(idx, [-80.0, -16.0, -8.0][level])
 	AudioServer.set_bus_mute(idx, level == 0)
 	if _music.stream != null:
 		if level > 0 and not _music.playing:
@@ -225,4 +243,4 @@ func _on_announce(player_id: int, key: String, _hex: int) -> void:
 		_voice_player.play()
 		_speaking_until = now + clip.get_length() + 0.2
 		return
-	DisplayServer.tts_speak(text, voice_id, 80, 1.0, 1.1, 0, key in ["base_attack", "victory", "defeat"])
+	DisplayServer.tts_speak(text, voice_id, _voice_volume, 1.0, 1.1, 0, key in ["base_attack", "victory", "defeat"])

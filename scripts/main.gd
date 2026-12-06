@@ -20,6 +20,7 @@ func _ready() -> void:
 		_run_dedicated(args)
 		return
 	_setup_environment()
+	GameSettings.apply_video()
 	audio = AudioManager.new()
 	add_child(audio)
 	_new_hud()
