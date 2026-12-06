@@ -16,9 +16,11 @@ Im Startmenü auf **Mehrspieler (LAN / Internet)**.
 
 - **LAN:** Einer klickt „LAN-Spiel eröffnen“, die anderen sehen das Spiel in der Liste und treten per Doppelklick bei. Mit aktiver Firewall (ufw) auf allen beteiligten Rechnern die UDP-Ports 7777–7789 fürs Heimnetz freigeben: `sudo ufw allow from 192.168.178.0/24 to any port 7777:7789 proto udp`. Spiele auf dem eigenen Rechner erscheinen auch ohne Freigabe.
 - **Internet:** Auf dem VPS läuft ein eigener Spielserver (siehe unten). Alle tragen dessen Adresse ein (`server.example.de` oder `1.2.3.4:7777`) und klicken „Verbinden“. Niemand braucht eine Portweiterleitung.
-- **Lobby:** bis zu 4 Plätze, Menschen oder KI. Jeder wählt Farbe, Fraktion und Team, der Spielleiter (★, wer zuerst da war) fügt KI hinzu, wählt Karte und Siegziel und startet, sobald alle „Bereit“ sind. Chat in der Lobby und im Spiel (Enter).
+- **Räume:** Nach dem Verbinden erscheint die Liste der Spiele auf dem Server. „Neues Spiel eröffnen“ (optional mit Passwort, 🔒 in der Liste) oder ein offenes per Doppelklick betreten. Bis zu 8 Räume spielen gleichzeitig und unabhängig; ein Raum verschwindet, sobald niemand mehr drin ist. Beim LAN-Spiel eröffnet der Gastgeber automatisch einen Raum.
+- **Lobby (pro Raum):** bis zu 4 Plätze, Menschen oder KI. Jeder wählt Farbe, Fraktion und Team, der Spielleiter (★, wer zuerst da war) fügt KI hinzu, wählt Karte und Siegziel und startet, sobald alle „Bereit“ sind. Chat in der Lobby und im Spiel (Enter).
 - **Teams:** gleiche Teamnummer = verbündet. Verbündete sehen gemeinsam, ihre Eroberungskraft auf einem Feld zählt zusammen (das Feld bekommt der Stärkste), man darf auf Feldern von Verbündeten bauen und der Kartenanteil des Teams zählt für den Sieg. „allein“ = jeder gegen jeden.
 - **Verbindung weg / Spiel verlassen:** Der Spieler scheidet aus, seine Einheiten bleiben stehen und wehren sich, seine Felder zählen weiter für sein Team.
+- **Spielende:** Statistik pro Spieler (Felder erobert/verloren, Einheiten gebaut/verloren, Abschüsse, Gebäude, Einnahmen) und ein Diagramm des Kartenanteils über die Zeit – auch im Einzelspiel.
 - Der Server rechnet das Spiel, die Spieler schicken nur Befehle und bekommen 10× pro Sekunde den Stand, den ihr Team sieht (etwa 30–40 KB/s pro Spieler). Pause gibt es nur im Einzelspiel.
 
 ### Spielserver auf dem VPS (Docker)
@@ -105,8 +107,10 @@ Baumenü: Linksklick = in Auftrag geben bzw. fertiges Gebäude platzieren, Recht
 | `scripts/map_gen.gd` | Kartengenerator (punktsymmetrisch, fair) |
 | `scripts/game_state.gd` | Simulation; alle Aktionen laufen über `submit_command()` |
 | `scripts/ai_player.gd` | KI, nutzt dieselben Befehle wie der Spieler |
-| `scripts/net_server.gd`, `net_client.gd`, `net_proto.gd` | Spielserver (Lobby + Simulation), Client, Nachrichten und Snapshots |
-| `scripts/lobby_ui.gd` | Mehrspieler-Menü, LAN-Suche, Lobby mit Chat |
+| `scripts/net_server.gd`, `net_room.gd` | Spielserver: Verbindungen, Versionsprüfung, Räume; ein Raum = Lobby + Simulation |
+| `scripts/net_client.gd`, `net_proto.gd` | Client, Nachrichten und Snapshots |
+| `scripts/stats_chart.gd` | Verlaufsdiagramm auf dem Endbildschirm |
+| `scripts/lobby_ui.gd` | Mehrspieler-Menü, LAN-Suche, Raumliste, Lobby mit Chat |
 | `scripts/world_view.gd` | 3D-Darstellung, Platzhalter-Modelle |
 | `scripts/camera_rig.gd`, `input_controller.gd`, `hud.gd` | Kamera, Eingabe, Oberfläche |
 | `tools/sim_test.gd` | KI gegen KI ohne Grafik, gibt den Spielverlauf aus |
@@ -117,4 +121,4 @@ KI-gegen-KI-Test:
 godot --headless --path /home/daniel/HexConquer --script res://tools/sim_test.gd
 ```
 
-Weitere Tests: `tools/team_test.gd` (2 gegen 2), `tools/net_test.gd` (Server und zwei Clients in einem Prozess). Zum Ausprobieren mit Grafik: `godot --path /home/daniel/HexConquer -- --mp-autostart` eröffnet ein LAN-Spiel gegen die KI und startet es sofort.
+Weitere Tests: `tools/team_test.gd` (2 gegen 2), `tools/net_test.gd` (Server, Räume mit Passwort und drei Clients in einem Prozess). Zum Ausprobieren mit Grafik: `godot --path /home/daniel/HexConquer -- --mp-autostart` eröffnet ein LAN-Spiel gegen die KI und startet es sofort.

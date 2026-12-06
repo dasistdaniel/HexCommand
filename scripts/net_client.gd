@@ -9,11 +9,18 @@ signal lobby_changed(lobby: Dictionary)
 signal chat_received(name: String, text: String, color: Color)
 signal game_started(cfg: Dictionary, pid: int)
 signal game_ended(team: int)
+signal rooms_changed(rooms: Array)
+signal room_left
+signal notice(text: String)
 
 var peer: ENetMultiplayerPeer
 var my_id := 0
 var player_name := "Spieler"
-var lobby: Dictionary = {}
+var lobby: Dictionary = {}      # Lobby des eigenen Raums (leer = in keinem Raum)
+var rooms: Array = []           # Raumliste des Servers
+var server_name := ""
+## Gleich nach dem Verbinden einen Raum eröffnen (LAN-Spiel des Gastgebers): {name, password}
+var auto_create: Dictionary = {}
 var game: GameState
 var pid := -1
 var address := ""
@@ -50,6 +57,22 @@ func close() -> void:
 
 func is_admin() -> bool:
 	return my_id != 0 and lobby.get("admin", -1) == my_id
+
+
+func in_room() -> bool:
+	return not lobby.is_empty()
+
+
+func create_room(nm: String, pw: String) -> void:
+	send("create", {"name": nm, "password": pw})
+
+
+func join_room(room_id: int, pw: String) -> void:
+	send("join", {"room": room_id, "password": pw})
+
+
+func leave_room() -> void:
+	send("leave_room")
 
 
 func my_slot() -> int:
@@ -112,9 +135,21 @@ func _handle(type: String, d) -> void:
 	match type:
 		"welcome":
 			my_id = int(d["id"])
+			server_name = String(d.get("server", ""))
+			if not auto_create.is_empty():
+				send("create", auto_create)
+				auto_create = {}
 			connected.emit()
 		"error":
 			_error = String(d)
+		"notice":
+			notice.emit(String(d))
+		"rooms":
+			rooms = d
+			rooms_changed.emit(rooms)
+		"left_room":
+			lobby = {}
+			room_left.emit()
 		"lobby":
 			lobby = d
 			lobby_changed.emit(lobby)
@@ -136,5 +171,7 @@ func _handle(type: String, d) -> void:
 			if game != null and is_instance_valid(game):
 				game.running = false
 				game.winner = int(d["team"])
+				if d.has("stats") and d["stats"] is Dictionary:
+					game.apply_stats(d["stats"])
 				game.game_over.emit(game.winner)
 			game_ended.emit(int(d["team"]))

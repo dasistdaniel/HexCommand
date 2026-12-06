@@ -163,7 +163,11 @@ func leave_game() -> void:
 		client.game = null
 	_new_hud()
 	if client != null and client.peer != null and client.my_id != 0:
-		hud.show_lobby_ui().show_lobby()
+		var ui := hud.show_lobby_ui()
+		if client.in_room():
+			ui.show_lobby()
+		else:
+			ui.show_rooms()
 	else:
 		mp_leave()
 		hud.show_menu()
@@ -192,7 +196,10 @@ func mp_host(player_name: String) -> Error:
 		local_server.queue_free()
 		local_server = null
 		return err
-	return mp_connect("127.0.0.1", NetProto.PORT, player_name)
+	var e := mp_connect("127.0.0.1", NetProto.PORT, player_name)
+	if e == OK:
+		client.auto_create = {"name": "Spiel von %s" % player_name, "password": ""}
+	return e
 
 
 func mp_leave() -> void:

@@ -26,6 +26,10 @@ var time := 0.0
 var remote := false
 var cmd_sink: Callable          # im Client-Modus: Befehle an den Server schicken
 
+## Kartenanteil über die Zeit: [Zeit, [Prozent je Spieler]], alle HIST_STEP Sekunden
+var history: Array = []
+const HIST_STEP := 5.0
+var _hist_t := 0.0
 var _acc := 0.0
 var _income_t := 0.0
 var _stats_t := 0.0
@@ -131,6 +135,7 @@ func step(dt: float) -> void:
 		for p in players:
 			if p.alive:
 				p.credits += p.income
+				p.stats["earned"] += p.income
 	for e in ents.values():
 		if e.dead:
 			continue
@@ -264,6 +269,8 @@ func _kill(e: Entity) -> void:
 	if e.dead:
 		return
 	e.dead = true
+	if e.owner_id >= 0 and e.owner_id < players.size():
+		players[e.owner_id].stats["units_lost" if e.kind == "unit" else "bld_lost"] += 1
 	if e.kind == "unit":
 		var s := int(e.def["slots"])
 		grid.occ[e.hex] -= s
@@ -577,6 +584,7 @@ func _cmd_place(p: PlayerState, item: String, hx: int) -> void:
 		message.emit(p.id, reason)
 		return
 	spawn_building(p.id, item, hx)
+	p.stats["bld"] += 1
 	q["item"] = ""
 	q["progress"] = 0.0
 	q["ready"] = false
@@ -640,6 +648,7 @@ func _spawn_produced(p: PlayerState, item: String) -> bool:
 	if hx < 0:
 		return false
 	var u := spawn_unit(p.id, item, hx, b.pos)
+	p.stats["units"] += 1
 	var joined := false
 	if p.prod_squad > 0 and float(d["power"]) > 0.0:
 		# Verstärkung: zum Verband laufen und dessen Auto-Modus übernehmen
@@ -833,6 +842,7 @@ func _deploy(u: Entity) -> void:
 	u.dead = true
 	ents.erase(u.id)
 	spawn_building(u.owner_id, "bauhof", hx)
+	players[u.owner_id].stats["bld"] += 1
 	for j in grid.nbs[hx]:
 		if grid.terrain_ok(j) and grid.tile_owner[j] < 0:
 			grid.tile_owner[j] = u.owner_id
@@ -923,7 +933,10 @@ func _damage(t: Entity, dmg: float, src: Entity) -> void:
 	elif t.order.is_empty() and float(t.def["dmg"]) > 0.0 and not _in_range(t, src) and src.kind == "unit":
 		t.order = {"type": "attack", "target": src.id}
 		t.repath_t = 0.0
-	if t.hp <= 0.0:
+	if t.hp <= 0.0 and not t.dead:
+		var ks := "bld_kills" if t.kind == "building" else "kills"
+		if src != null and src.owner_id >= 0 and not allied(src.owner_id, t.owner_id):
+			players[src.owner_id].stats[ks] += 1
 		_kill(t)
 
 
@@ -983,6 +996,7 @@ func _update_capture(dt: float) -> void:
 				grid.tile_owner[hx] = -1
 				grid.control[hx] = 0.0
 				grid.capturer[hx] = -1
+				players[own].stats["tiles_lost"] += 1
 				announce.emit(own, "resource_lost" if grid.resource[hx] == 1 else "tile_lost", hx)
 		else:
 			var cap := grid.capturer[hx]
@@ -992,6 +1006,7 @@ func _update_capture(dt: float) -> void:
 					grid.tile_owner[hx] = top
 					grid.control[hx] = 100.0
 					grid.capturer[hx] = -1
+					players[top].stats["captured"] += 1
 					announce.emit(top, "resource_captured" if grid.resource[hx] == 1 else "tile_captured", hx)
 			else:
 				grid.control[hx] -= rate
@@ -1027,6 +1042,8 @@ func _update_stats() -> void:
 			alive.append(p)
 	if not running:
 		return
+	if history.is_empty() or time - _hist_t >= HIST_STEP:
+		_sample_history()
 	# Sieg pro Team: Felder aller Teammitglieder zählen zusammen (auch ausgeschiedener)
 	var tperc := {}
 	for p in players:
@@ -1074,9 +1091,34 @@ func player_left(pid: int) -> void:
 	_update_stats()
 
 
+func _sample_history() -> void:
+	_hist_t = time
+	var row := PackedFloat32Array()
+	for p in players:
+		row.append(p.percent)
+	history.append([time, row])
+
+
+## Statistik für den Endbildschirm (auch zum Verschicken an die Spieler)
+func stats_data() -> Dictionary:
+	var st: Array = []
+	for p in players:
+		st.append(p.stats)
+	return {"stats": st, "hist": history, "time": time}
+
+
+func apply_stats(d: Dictionary) -> void:
+	var st: Array = d.get("stats", [])
+	for k in mini(st.size(), players.size()):
+		players[k].stats = st[k]
+	history = d.get("hist", [])
+	time = float(d.get("time", time))
+
+
 func _end(team: int) -> void:
 	running = false
 	winner = team
+	_sample_history()
 	game_over.emit(team)
 
 

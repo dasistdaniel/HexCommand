@@ -16,7 +16,12 @@ func _run() -> void:
 	var t := Time.get_ticks_msec()
 	while c.my_id == 0 and Time.get_ticks_msec() - t < 4000:
 		await process_frame
-	print("verbunden: ", c.my_id != 0, " Lobby: ", c.lobby.get("name"))
+	print("verbunden: ", c.my_id != 0, " Server: ", c.server_name)
+	c.create_room("Smoke-Test", "")
+	t = Time.get_ticks_msec()
+	while not c.in_room() and Time.get_ticks_msec() - t < 4000:
+		await process_frame
+	print("Raum: ", c.lobby.get("name"))
 	c.send("add_ai")
 	c.send("start")
 	t = Time.get_ticks_msec()

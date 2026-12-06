@@ -23,6 +23,9 @@ var new_auto := 0      # Auto-Modus für neu produzierte Einheiten
 var prod_group := 0    # gemeinsame Auto-Gruppe neuer Einheiten
 var prod_squad := 0    # Verband, dem neue Einheiten als Verstärkung beitreten (0 = keiner)
 var counts: Dictionary = {}          # Gebäudetyp -> Anzahl
+## Zahlen für den Endbildschirm (Schlüssel siehe GameState.STAT_KEYS)
+var stats: Dictionary = {"units": 0, "units_lost": 0, "kills": 0, "bld": 0, "bld_lost": 0,
+	"bld_kills": 0, "captured": 0, "tiles_lost": 0, "earned": 0.0}
 var visible := PackedByteArray()     # 0 = nicht sichtbar, 1 = sichtbar, 2 = nah (sieht in Wald)
 var explored := PackedByteArray()
 

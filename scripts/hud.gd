@@ -656,14 +656,42 @@ func _on_message(player_id: int, text: String) -> void:
 
 func _on_game_over(winner_team: int) -> void:
 	var won: bool = winner_team == game.players[pid].team
-	var parts: Array = []
-	for p in game.players:
-		parts.append("%s: %.1f %%" % [p.pname, p.percent])
+	var secs := int(game.time)
 	_end_screen("SIEG!" if won else "NIEDERLAGE", Color(0.4, 1, 0.4) if won else Color(1, 0.35, 0.3),
-		"   ".join(parts), "Zurück zur Lobby" if game.remote else "Neues Spiel")
+		"Spieldauer %d:%02d" % [secs / 60, secs % 60], "Zurück zur Lobby" if game.remote else "Neues Spiel", true)
 
 
-func _end_screen(title: String, col: Color, text: String, btn: String) -> void:
+## Tabelle: eine Zeile pro Spieler
+func _stats_table() -> GridContainer:
+	var heads := ["Spieler", "Karte", "Felder erobert", "Felder verloren", "Einheiten gebaut",
+		"Einheiten verloren", "Abschüsse", "Gebäude gebaut", "Gebäude verloren", "Gebäude zerstört", "Einnahmen"]
+	var g := GridContainer.new()
+	g.columns = heads.size()
+	g.add_theme_constant_override("h_separation", 18)
+	g.add_theme_constant_override("v_separation", 6)
+	for h in heads:
+		var l := Label.new()
+		l.text = h
+		l.modulate = Color(0.7, 0.75, 0.8)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		g.add_child(l)
+	for p in game.players:
+		var s: Dictionary = p.stats
+		var cells := [p.pname + (" ★" if p.team == game.winner else ""), "%.1f %%" % p.percent,
+			s.get("captured", 0), s.get("tiles_lost", 0), s.get("units", 0), s.get("units_lost", 0),
+			s.get("kills", 0), s.get("bld", 0), s.get("bld_lost", 0), s.get("bld_kills", 0),
+			"%d $" % int(s.get("earned", 0.0))]
+		for k in cells.size():
+			var l := Label.new()
+			l.text = str(cells[k])
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if k == 0 else HORIZONTAL_ALIGNMENT_CENTER
+			if k == 0:
+				l.add_theme_color_override("font_color", p.color.lightened(0.2))
+			g.add_child(l)
+	return g
+
+
+func _end_screen(title: String, col: Color, text: String, btn: String, with_stats := false) -> void:
 	var bg := ColorRect.new()
 	bg.color = Color(0, 0, 0, 0.6)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -684,7 +712,23 @@ func _end_screen(title: String, col: Color, text: String, btn: String) -> void:
 	info.text = text
 	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(info)
+	if with_stats:
+		var panel := PanelContainer.new()
+		panel.add_theme_stylebox_override("panel", _panel_style())
+		vb.add_child(panel)
+		var svb := VBoxContainer.new()
+		svb.add_theme_constant_override("separation", 12)
+		panel.add_child(svb)
+		svb.add_child(_stats_table())
+		var cap := Label.new()
+		cap.text = "Kartenanteil im Verlauf"
+		cap.modulate = Color(0.7, 0.75, 0.8)
+		svb.add_child(cap)
+		var chart := StatsChart.new()
+		chart.setup(game)
+		svb.add_child(chart)
 	var again := Button.new()
+	again.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	again.text = btn
 	again.custom_minimum_size = Vector2(220, 44)
 	if game.remote:

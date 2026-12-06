@@ -4,15 +4,17 @@ extends RefCounted
 ## und das Packen/Entpacken der Spielzustände (Snapshots).
 ##
 ## Nachrichten sind Arrays [typ, daten], verschickt mit var_to_bytes (ohne Objekte).
-## Client -> Server: hello, set, ready, add_ai, remove, settings, start, chat, cmd
-## Server -> Client: welcome, error, lobby, chat, start, snap, msg, ann, over
+## Client -> Server: hello, rooms, create, join, leave_room, set, ready, add_ai, remove,
+##                   settings, start, chat, cmd, leave_game
+## Server -> Client: welcome, error, notice, rooms, left_room, lobby, chat, start, snap, msg, ann, over
 
 const PORT := 7777
 const DISCOVERY_PORT := 7779
 const DEFAULT_SERVER := "hexcommand.ids-gaming.de:2612"   # vorbelegte Adresse im Mehrspieler-Menü
-const VERSION := 2
+const VERSION := 3
 const DOWNLOAD_URL := "https://github.com/dasistdaniel/HexCommand/releases/latest"
 const MAX_PLAYERS := 4
+const MAX_ROOMS := 8         # Räume (gleichzeitige Spiele) pro Server
 const DISCOVERY_ASK := "HEXCOMMAND?"
 const SNAP_INTERVAL := 0.1     # Einheiten 10× pro Sekunde
 const GRID_INTERVAL := 0.3     # Feldbesitz und Sicht etwa 3× pro Sekunde

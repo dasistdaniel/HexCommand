@@ -32,6 +32,9 @@ func _init() -> void:
 		if int(t / Defs.TICK) % int(120.0 / Defs.TICK) == 0:
 			print("t=%4ds  Team 0: %5.1f %%  Team 1: %5.1f %%" % [int(t), g.team_percent(0), g.team_percent(1)])
 	print("Ende nach %ds, Siegerteam: %d, Beschuss unter Verbündeten: %d" % [int(t), g.winner, friendly_fire])
+	for p in g.players:
+		print("  %s (Team %d): %s" % [p.pname, p.team, p.stats])
+	print("  Verlaufspunkte: %d, letzter: %s" % [g.history.size(), g.history[-1]])
 	quit()
 
 

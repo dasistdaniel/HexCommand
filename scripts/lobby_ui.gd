@@ -18,6 +18,11 @@ var lan_list: ItemList
 var _lan: Dictionary = {}      # "ip:port" -> {info, t}
 var _udp: PacketPeerUDP
 var _ask_t := 0.0
+# Raumliste
+var room_list: ItemList
+var room_name_edit: LineEdit
+var room_pw_edit: LineEdit
+var join_pw_edit: LineEdit
 # Lobby
 var slots_grid: GridContainer
 var settings_box: HBoxContainer
@@ -233,14 +238,128 @@ func _refresh_lan() -> void:
 	lan_list.clear()
 	for key in _lan.keys():
 		var i: Dictionary = _lan[key]["info"]
-		var st := "läuft" if i.get("state", "") == "game" else "Lobby"
+		var st := "%d Räume" % int(i.get("rooms", 0))
 		if int(i.get("version", 0)) != NetProto.VERSION or String(i.get("build", "")) != NetProto.build_id():
 			st = "andere Version"
 		var where: String = "dieser Rechner" if key.begins_with("127.") else key
-		var idx := lan_list.add_item("%s   –   %d/%d Spieler   –   %s   (%s)" % [i.get("name", "?"), int(i.get("players", 0)), int(i.get("max", 4)), st, where])
+		var idx := lan_list.add_item("%s   –   %d Spieler   –   %s   (%s)" % [i.get("name", "?"), int(i.get("players", 0)), st, where])
 		lan_list.set_item_metadata(idx, key)
 		if key == sel_key:
 			lan_list.select(idx)
+
+
+# ---------------------------------------------------------------- Raumliste
+
+func show_rooms(msg: String = "") -> void:
+	page = "rooms"
+	_clear()
+	_title("Server: %s" % client.server_name)
+	var info := Label.new()
+	info.text = "Verbunden mit %s – Spiel eröffnen oder einem offenen beitreten" % client.address
+	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	info.modulate = Color(0.75, 0.8, 0.85)
+	body.add_child(info)
+
+	var ll := Label.new()
+	ll.text = "Offene Spiele (Doppelklick zum Beitreten):"
+	body.add_child(ll)
+	room_list = ItemList.new()
+	room_list.custom_minimum_size = Vector2(0, 180)
+	room_list.item_activated.connect(func(_i): _on_join_room())
+	body.add_child(room_list)
+	var jrow := HBoxContainer.new()
+	jrow.add_theme_constant_override("separation", 10)
+	body.add_child(jrow)
+	join_pw_edit = LineEdit.new()
+	join_pw_edit.placeholder_text = "Passwort (nur bei 🔒)"
+	join_pw_edit.secret = true
+	join_pw_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	join_pw_edit.text_submitted.connect(func(_t): _on_join_room())
+	jrow.add_child(join_pw_edit)
+	var jb := Button.new()
+	jb.text = "Beitreten"
+	jb.custom_minimum_size = Vector2(140, 0)
+	jb.pressed.connect(_on_join_room)
+	jrow.add_child(jb)
+
+	body.add_child(HSeparator.new())
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 10)
+	body.add_child(g)
+	var l1 := Label.new()
+	l1.text = "Name des Spiels"
+	g.add_child(l1)
+	room_name_edit = LineEdit.new()
+	room_name_edit.max_length = 24
+	room_name_edit.text = "Spiel von %s" % client.player_name
+	room_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.add_child(room_name_edit)
+	var l2 := Label.new()
+	l2.text = "Passwort (optional)"
+	g.add_child(l2)
+	room_pw_edit = LineEdit.new()
+	room_pw_edit.max_length = 32
+	room_pw_edit.placeholder_text = "leer = jeder kann beitreten"
+	room_pw_edit.secret = true
+	g.add_child(room_pw_edit)
+	var cb := Button.new()
+	cb.text = "Neues Spiel eröffnen"
+	cb.custom_minimum_size = Vector2(0, 40)
+	cb.pressed.connect(func(): client.create_room(room_name_edit.text.strip_edges(), room_pw_edit.text))
+	body.add_child(cb)
+
+	status = RichTextLabel.new()
+	status.bbcode_enabled = true
+	status.fit_content = true
+	status.add_theme_color_override("default_color", Color(1, 0.6, 0.4))
+	status.text = _linkify(msg)
+	body.add_child(status)
+	var back := Button.new()
+	back.text = "Trennen"
+	back.pressed.connect(func():
+		main.mp_leave()
+		show_connect())
+	body.add_child(back)
+	_on_rooms(client.rooms)
+
+
+func _on_rooms(list: Array) -> void:
+	if page != "rooms" or room_list == null:
+		return
+	var sel := room_list.get_selected_items()
+	var sel_id: int = room_list.get_item_metadata(sel[0]) if not sel.is_empty() else -1
+	room_list.clear()
+	if list.is_empty():
+		var idx := room_list.add_item("Noch keine Spiele – eröffne unten eins")
+		room_list.set_item_disabled(idx, true)
+		room_list.set_item_metadata(idx, -1)
+		return
+	for r in list:
+		var st := "Spiel läuft" if r.get("state", "") == "game" else "wartet auf Spieler"
+		var idx := room_list.add_item("%s%s   –   %d/%d Plätze   –   %s" % ["🔒 " if r.get("locked", false) else "",
+			r.get("name", "?"), int(r.get("players", 0)), int(r.get("max", 4)), st])
+		room_list.set_item_metadata(idx, int(r["id"]))
+		if r.get("state", "") == "game" or int(r.get("players", 0)) >= int(r.get("max", 4)):
+			room_list.set_item_custom_fg_color(idx, Color(0.55, 0.58, 0.62))
+		if int(r["id"]) == sel_id:
+			room_list.select(idx)
+
+
+func _on_join_room() -> void:
+	var sel := room_list.get_selected_items()
+	if sel.is_empty() or int(room_list.get_item_metadata(sel[0])) < 0:
+		status.text = "Bitte ein Spiel in der Liste auswählen"
+		return
+	status.text = ""
+	client.join_room(int(room_list.get_item_metadata(sel[0])), join_pw_edit.text)
+
+
+func _on_notice(text: String) -> void:
+	if page == "rooms" and status != null:
+		status.text = _linkify(text)
+	else:
+		add_chat("", text, Color(1, 0.5, 0.4))
 
 
 # ---------------------------------------------------------------- Lobby
@@ -286,10 +405,8 @@ func show_lobby() -> void:
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btns.add_child(sp)
 	var leave := Button.new()
-	leave.text = "Verlassen"
-	leave.pressed.connect(func():
-		main.mp_leave()
-		show_connect())
+	leave.text = "Raum verlassen"
+	leave.pressed.connect(func(): client.leave_room())
 	btns.add_child(leave)
 
 	chat_log = RichTextLabel.new()
@@ -319,10 +436,13 @@ func add_chat(nm: String, text: String, col: Color) -> void:
 
 
 func _on_lobby(lb: Dictionary) -> void:
-	if page != "lobby" or lb.is_empty():
+	if lb.is_empty():
+		return
+	if page != "lobby":
+		show_lobby()   # gerade einem Raum beigetreten; ruft _on_lobby erneut auf
 		return
 	var admin := client.is_admin()
-	title_label.text = "Lobby: %s%s" % [lb.get("name", ""), "  (Spiel läuft noch)" if lb.get("state", "") == "game" else ""]
+	title_label.text = "%s%s%s" % ["🔒 " if lb.get("locked", false) else "", lb.get("name", ""), "  (Spiel läuft noch)" if lb.get("state", "") == "game" else ""]
 	for c in slots_grid.get_children():
 		slots_grid.remove_child(c)
 		c.queue_free()
@@ -429,10 +549,20 @@ func _swatch(c: Color) -> ImageTexture:
 func bind_client(c: NetClient) -> void:
 	# Methoden statt Lambdas: Godot trennt die Verbindungen selbst, wenn das Menü gelöscht wird
 	client = c
-	c.connected.connect(show_lobby)
+	c.connected.connect(_on_connected)
 	c.lobby_changed.connect(_on_lobby)
+	c.rooms_changed.connect(_on_rooms)
+	c.room_left.connect(show_rooms)
+	c.notice.connect(_on_notice)
 	c.chat_received.connect(add_chat)
 	c.failed.connect(_on_failed)
+
+
+func _on_connected() -> void:
+	if client.in_room():
+		show_lobby()
+	else:
+		show_rooms()
 
 
 func _on_failed(reason: String) -> void:
