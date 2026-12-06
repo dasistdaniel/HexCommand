@@ -111,6 +111,7 @@ Baumenü: Linksklick = in Auftrag geben bzw. fertiges Gebäude platzieren, Recht
 | `scripts/net_server.gd`, `net_room.gd` | Spielserver: Verbindungen, Versionsprüfung, Räume; ein Raum = Lobby + Simulation |
 | `scripts/net_client.gd`, `net_proto.gd` | Client, Nachrichten und Snapshots |
 | `scripts/stats_chart.gd` | Verlaufsdiagramm auf dem Endbildschirm |
+| `scripts/hud.gd`, `ui_style.gd` | Spieloberfläche: Leiste mit Kartenanteil, Warnbanner, Baumenü, Auswahl mit Befehlen, Verbände, Endbildschirm; gemeinsames Aussehen |
 | `scripts/main_menu.gd`, `game_settings.gd` | Hauptmenü (Einzelspieler, Mehrspieler, Einstellungen, Steuerung), gespeicherte Einstellungen |
 | `scripts/lobby_ui.gd` | Mehrspieler-Menü, LAN-Suche, Raumliste, Lobby mit Chat |
 | `scripts/world_view.gd` | 3D-Darstellung, Platzhalter-Modelle |

@@ -17,15 +17,30 @@ var overlay: Control
 var credits_label: Label
 var income_label: Label
 var pause_label: Label
-var bars_box: HBoxContainer
-var bars: Array = []
+var top_box: HBoxContainer
+var bars: Array = []          # ein Label je Spieler in der oberen Leiste
+var stats_label: Label
+var clock_label: Label
+var share_bar: Control
+var queue_label: Label
+var item_bars: Dictionary = {}
+var sel_panel: PanelContainer
+var sel_portrait: PanelContainer
+var sel_code: Label
+var sel_hp: ProgressBar
+var sel_hp_label: Label
+var cmd_box: HBoxContainer
+var mm_panel: PanelContainer
+var alert_panel: PanelContainer
+var _alert_hex := -1
+var _alert_until := 0
 var grid_box: GridContainer
 var tab_buttons: Dictionary = {}
 var item_buttons: Dictionary = {}
 var info_label: Label
 var tile_label: Label
 var deploy_btn: Button
-var auto_box: VBoxContainer
+var auto_box: HBoxContainer
 var auto_buttons: Array = []
 var new_auto_buttons: Array = []
 var minimap: Minimap
@@ -98,7 +113,7 @@ func attach_net(c: NetClient) -> void:
 	chat_box.anchor_bottom = 1.0
 	chat_box.offset_left = 8
 	chat_box.offset_right = 420
-	chat_box.offset_bottom = -minimap.custom_minimum_size.y - 32
+	chat_box.offset_bottom = mm_panel.offset_top - 40
 	chat_box.offset_top = chat_box.offset_bottom - 170
 	chat_box.alignment = BoxContainer.ALIGNMENT_END
 	chat_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -121,11 +136,10 @@ func attach_net(c: NetClient) -> void:
 			chat_edit.visible = false
 			chat_edit.accept_event())
 	root.add_child(chat_edit)
-	var leave := Button.new()
-	leave.text = "Spiel verlassen"
+	var leave := _hud_button("Spiel verlassen")
 	leave.tooltip_text = "Du scheidest aus: deine Einheiten und Gebäude verschwinden, deine Felder zählen weiter für dein Team."
 	leave.pressed.connect(main.leave_game)
-	bars_box.get_parent().add_child(leave)
+	top_box.add_child(leave)
 	_on_chat("", "Enter: Chat an alle", Color.GRAY)
 
 
@@ -185,8 +199,10 @@ func attach(g: GameState, inp: InputController, player_id: int) -> void:
 	game = g
 	input = inp
 	pid = player_id
+	root.theme = UiStyle.theme()
 	game.message.connect(_on_message)
 	game.game_over.connect(_on_game_over)
+	game.announce.connect(_on_announce)
 
 	overlay = Control.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -194,161 +210,25 @@ func attach(g: GameState, inp: InputController, player_id: int) -> void:
 	overlay.draw.connect(_draw_overlay)
 	root.add_child(overlay)
 
-	# Obere Leiste
-	var top := PanelContainer.new()
-	top.add_theme_stylebox_override("panel", _panel_style())
-	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top.custom_minimum_size = Vector2(0, 40)
-	root.add_child(top)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 18)
-	top.add_child(hb)
-	credits_label = Label.new()
-	credits_label.add_theme_font_size_override("font_size", 20)
-	credits_label.add_theme_color_override("font_color", Color(1, 0.85, 0.3))
-	hb.add_child(credits_label)
-	income_label = Label.new()
-	hb.add_child(income_label)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hb.add_child(spacer)
-	pause_label = Label.new()
-	pause_label.text = "PAUSE"
-	pause_label.add_theme_color_override("font_color", Color(1, 0.4, 0.3))
-	hb.add_child(pause_label)
-	bars_box = HBoxContainer.new()
-	bars_box.add_theme_constant_override("separation", 14)
-	hb.add_child(bars_box)
-	for p in game.players:
-		var l := Label.new()
-		bars_box.add_child(l)
-		var pb := ProgressBar.new()
-		pb.custom_minimum_size = Vector2(150, 18)
-		pb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		pb.max_value = 100.0
-		pb.show_percentage = false
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = p.color
-		pb.add_theme_stylebox_override("fill", sb)
-		bars_box.add_child(pb)
-		bars.append({"l": l, "pb": pb})
-	var goal := Label.new()
-	goal.text = "Ziel: %d %%" % int(game.win_percent)
-	hb.add_child(goal)
-
-	# Seitenleiste rechts
-	var side := PanelContainer.new()
-	side.add_theme_stylebox_override("panel", _panel_style())
-	side.anchor_left = 1.0
-	side.anchor_right = 1.0
-	side.anchor_top = 0.0
-	side.anchor_bottom = 1.0
-	side.offset_left = -270
-	side.offset_top = 48
-	side.offset_right = -8
-	side.offset_bottom = -8
-	root.add_child(side)
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
-	side.add_child(vb)
-	var tabs := HBoxContainer.new()
-	vb.add_child(tabs)
-	for c in [["bld", "Gebäude"], ["inf", "Infanterie"], ["veh", "Fahrzeuge"]]:
-		var tb := Button.new()
-		tb.text = c[1]
-		tb.toggle_mode = true
-		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tb.pressed.connect(_set_cat.bind(c[0]))
-		tabs.add_child(tb)
-		tab_buttons[c[0]] = tb
-	grid_box = GridContainer.new()
-	grid_box.columns = 2
-	vb.add_child(grid_box)
-	var nl := Label.new()
-	nl.text = "Neue Einheiten:"
-	vb.add_child(nl)
-	var nb := HBoxContainer.new()
-	vb.add_child(nb)
-	for lvl in 4:
-		var b := Button.new()
-		b.text = ["Aus", "Def", "Off", "Agr"][lvl]
-		b.toggle_mode = true
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.tooltip_text = "Neu produzierte Einheiten starten so. " + AUTO_TIPS[lvl]
-		b.add_theme_color_override("font_pressed_color", AUTO_COLORS[lvl])
-		b.pressed.connect(func(): game.submit_command({"type": "new_auto", "player": pid, "level": lvl}))
-		nb.add_child(b)
-		new_auto_buttons.append(b)
-	var sh := HBoxContainer.new()
-	var sl := Label.new()
-	sl.text = "Verstärkung für Verband:"
-	vb.add_child(sl)
-	vb.add_child(sh)
-	prod_squad_opt = OptionButton.new()
-	prod_squad_opt.add_item("–  keiner")
-	for k in range(1, 10):
-		prod_squad_opt.add_item("Verband %d" % k)
-	prod_squad_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	prod_squad_opt.tooltip_text = "Neue Einheiten treten diesem Verband bei, laufen zu ihm und übernehmen seinen Auto-Modus.\nAuch: Rechtsklick auf einen Verband in der Leiste unten."
-	prod_squad_opt.item_selected.connect(func(i: int): game.submit_command({"type": "prod_squad", "player": pid, "squad": i}))
-	sh.add_child(prod_squad_opt)
-	vb.add_child(HSeparator.new())
-	info_label = Label.new()
-	info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info_label.custom_minimum_size = Vector2(240, 0)
-	vb.add_child(info_label)
-	deploy_btn = Button.new()
-	deploy_btn.text = "Bauhof aufbauen (B)"
-	deploy_btn.pressed.connect(func(): game.submit_command({"type": "deploy", "player": pid, "units": input._ids(input.selected_units())}))
-	vb.add_child(deploy_btn)
-	auto_box = VBoxContainer.new()
-	vb.add_child(auto_box)
-	var al := Label.new()
-	al.text = "Auto-Erobern (G):"
-	auto_box.add_child(al)
-	var ab := HBoxContainer.new()
-	auto_box.add_child(ab)
-	for lvl in 4:
-		var b := Button.new()
-		b.text = ["Aus", "Def", "Off", "Agr"][lvl]
-		b.toggle_mode = true
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.tooltip_text = AUTO_TIPS[lvl]
-		b.add_theme_color_override("font_pressed_color", AUTO_COLORS[lvl])
-		b.pressed.connect(func(): input.set_auto(lvl))
-		ab.add_child(b)
-		auto_buttons.append(b)
-	vb.add_child(HSeparator.new())
-	tile_label = Label.new()
-	tile_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tile_label.custom_minimum_size = Vector2(240, 0)
-	tile_label.modulate = Color(0.85, 0.9, 0.95)
-	vb.add_child(tile_label)
-	var sp2 := Control.new()
-	sp2.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vb.add_child(sp2)
-	var help := Label.new()
-	help.text = "Rechtsklick = Bewegen/Angreifen\nF = Angriffsbewegung · X = Stopp · G = Auto\nMittlere Maustaste ziehen = Karte schieben\nShift+Mitte / Q/E = Drehen · Mausrad = Zoom\nRechtsklick auf Baumenü = Abbrechen\nKaserne/Fabrik + Rechtsklick = Sammelpunkt"
-	help.add_theme_font_size_override("font_size", 12)
-	help.modulate = Color(0.7, 0.75, 0.8)
-	vb.add_child(help)
-
-	var mm_panel := PanelContainer.new()
-	mm_panel.add_theme_stylebox_override("panel", _panel_style())
-	root.add_child(mm_panel)
-	minimap = Minimap.new()
-	mm_panel.add_child(minimap)
-	minimap.setup(game, input.view, input.rig, input, pid, 280.0)
-	mm_panel.anchor_top = 1.0
-	mm_panel.anchor_bottom = 1.0
-	mm_panel.offset_left = 8
-	mm_panel.offset_top = -minimap.custom_minimum_size.y - 24
-	mm_panel.offset_bottom = -8
+	_build_top_bar()
+	_build_build_panel()
+	_build_minimap()
 	_build_squad_bar()
+	_build_selection_panel()
 
+	# Warnbanner und Meldungen oben in der Mitte
+	alert_panel = PanelContainer.new()
+	alert_panel.add_theme_stylebox_override("panel", UiStyle.box(Color(0.23, 0.11, 0.11, 0.95), UiStyle.RED, 4, 1, 8))
+	alert_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	alert_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	alert_panel.offset_top = 48
+	alert_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	alert_panel.visible = false
+	alert_panel.add_child(UiStyle.label("Basis wird angegriffen · Leertaste springt hin", 15, Color(1, 0.72, 0.72)))
+	root.add_child(alert_panel)
 	msg_box = VBoxContainer.new()
 	msg_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	msg_box.offset_top = 56
+	msg_box.offset_top = 92
 	msg_box.offset_left = -300
 	msg_box.offset_right = 300
 	msg_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -357,21 +237,182 @@ func attach(g: GameState, inp: InputController, player_id: int) -> void:
 	_set_cat("bld")
 
 
+func _hud_button(text: String, tip := "", toggle := false) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.toggle_mode = toggle
+	b.focus_mode = Control.FOCUS_NONE   # Tasten gehen weiter ans Spiel
+	b.add_theme_font_size_override("font_size", 13)
+	return b
+
+
+# ---------------------------------------------------------------- Obere Leiste
+
+func _build_top_bar() -> void:
+	var top := PanelContainer.new()
+	var sb := UiStyle.box(Color(UiStyle.PANEL, 0.96), UiStyle.LINE, 0, 0, 6)
+	sb.border_width_bottom = 1
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	top.add_theme_stylebox_override("panel", sb)
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.custom_minimum_size = Vector2(0, 40)
+	root.add_child(top)
+	top_box = HBoxContainer.new()
+	top_box.add_theme_constant_override("separation", 16)
+	top.add_child(top_box)
+	credits_label = UiStyle.label("", 20, UiStyle.GOLD)
+	credits_label.custom_minimum_size = Vector2(84, 0)
+	top_box.add_child(credits_label)
+	income_label = UiStyle.label("", 0, UiStyle.GREEN)
+	top_box.add_child(income_label)
+	stats_label = UiStyle.label("", 13, UiStyle.DIM)
+	stats_label.tooltip_text = "Deine Felder · davon Rohstofffelder · deine Einheiten"
+	stats_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	top_box.add_child(stats_label)
+	share_bar = Control.new()
+	share_bar.custom_minimum_size = Vector2(160, 14)
+	share_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	share_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	share_bar.tooltip_text = "Kartenanteil: dein Team von links, Gegner von rechts. Gestrichelt: Siegziel."
+	share_bar.draw.connect(_draw_share)
+	top_box.add_child(share_bar)
+	for p in game.players:
+		var l := UiStyle.label("", 13, p.color.lightened(0.3))
+		top_box.add_child(l)
+		bars.append(l)
+	top_box.add_child(UiStyle.label("Ziel %d %%" % int(game.win_percent), 13, UiStyle.GOLD))
+	clock_label = UiStyle.label("0:00", 13, UiStyle.DIM)
+	top_box.add_child(clock_label)
+	pause_label = UiStyle.label("PAUSE", 0, Color(1, 0.4, 0.3))
+	top_box.add_child(pause_label)
+
+
+func _draw_share() -> void:
+	var w := share_bar.size.x
+	var h := share_bar.size.y
+	share_bar.draw_rect(Rect2(0, 0, w, h), Color(0.16, 0.2, 0.25))
+	var my_team: int = game.players[pid].team
+	var left := 0.0
+	var right := w
+	# ich zuerst, dann Verbündete von links; Gegner von rechts
+	var order: Array = [game.players[pid]]
+	for p in game.players:
+		if p.id != pid:
+			order.append(p)
+	for p in order:
+		var pw: float = w * p.percent / 100.0
+		if p.team == my_team:
+			share_bar.draw_rect(Rect2(left, 0, pw, h), p.color)
+			left += pw
+		else:
+			right -= pw
+			share_bar.draw_rect(Rect2(right, 0, pw, h), p.color)
+	var gx := w * game.win_percent / 100.0
+	var y := -3.0
+	while y < h + 3.0:
+		share_bar.draw_line(Vector2(gx, y), Vector2(gx, minf(y + 3.0, h + 3.0)), UiStyle.GOLD, 2.0)
+		y += 5.0
+
+
+# ---------------------------------------------------------------- Baumenü rechts
+
+func _build_build_panel() -> void:
+	var side := PanelContainer.new()
+	side.add_theme_stylebox_override("panel", UiStyle.panel())
+	side.anchor_left = 1.0
+	side.anchor_right = 1.0
+	side.anchor_bottom = 1.0
+	side.offset_left = -266
+	side.offset_top = 48
+	side.offset_right = -8
+	side.offset_bottom = -8
+	root.add_child(side)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	side.add_child(vb)
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 4)
+	vb.add_child(tabs)
+	for c in [["bld", "Gebäude"], ["inf", "Infanterie"], ["veh", "Fahrzeuge"]]:
+		var tb := _hud_button(c[1], "", true)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.pressed.connect(_set_cat.bind(c[0]))
+		tabs.add_child(tb)
+		tab_buttons[c[0]] = tb
+	grid_box = GridContainer.new()
+	grid_box.columns = 2
+	grid_box.add_theme_constant_override("h_separation", 6)
+	grid_box.add_theme_constant_override("v_separation", 6)
+	vb.add_child(grid_box)
+	queue_label = UiStyle.label("", 13, UiStyle.DIM)
+	queue_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	queue_label.custom_minimum_size = Vector2(240, 0)
+	vb.add_child(queue_label)
+	vb.add_child(HSeparator.new())
+	vb.add_child(UiStyle.label("Neue Einheiten starten mit", 13, UiStyle.DIM))
+	var nb := HBoxContainer.new()
+	nb.add_theme_constant_override("separation", 4)
+	vb.add_child(nb)
+	for lvl in 4:
+		var b := _hud_button(["Aus", "Def", "Off", "Agr"][lvl], "Neu produzierte Einheiten starten so. " + AUTO_TIPS[lvl], true)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_color_override("font_pressed_color", AUTO_COLORS[lvl])
+		b.add_theme_color_override("font_hover_pressed_color", AUTO_COLORS[lvl])
+		b.pressed.connect(func(): game.submit_command({"type": "new_auto", "player": pid, "level": lvl}))
+		nb.add_child(b)
+		new_auto_buttons.append(b)
+	vb.add_child(UiStyle.label("Verstärkung für Verband", 13, UiStyle.DIM))
+	prod_squad_opt = OptionButton.new()
+	prod_squad_opt.focus_mode = Control.FOCUS_NONE
+	prod_squad_opt.add_theme_font_size_override("font_size", 13)
+	prod_squad_opt.add_item("–  keiner")
+	for k in range(1, 10):
+		prod_squad_opt.add_item("Verband %d" % k)
+	prod_squad_opt.tooltip_text = "Neue Einheiten treten diesem Verband bei, laufen zu ihm und übernehmen seinen Auto-Modus.\nAuch: Rechtsklick auf einen Verband in der Leiste unten."
+	prod_squad_opt.item_selected.connect(func(i: int): game.submit_command({"type": "prod_squad", "player": pid, "squad": i}))
+	vb.add_child(prod_squad_opt)
+	var grow := Control.new()
+	grow.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(grow)
+	vb.add_child(HSeparator.new())
+	tile_label = UiStyle.label("", 13, Color(0.8, 0.85, 0.9))
+	tile_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tile_label.custom_minimum_size = Vector2(240, 84)
+	vb.add_child(tile_label)
+
+
 func _set_cat(c: String) -> void:
 	cat = c
 	for k in tab_buttons.keys():
-		tab_buttons[k].button_pressed = (k == c)
+		tab_buttons[k].set_pressed_no_signal(k == c)
 	for ch in grid_box.get_children():
+		grid_box.remove_child(ch)
 		ch.queue_free()
 	item_buttons.clear()
+	item_bars.clear()
 	for item in Defs.BUILD_MENU[c]:
-		var b := Button.new()
-		b.custom_minimum_size = Vector2(122, 62)
-		b.clip_text = true
+		var b := _hud_button("")
+		b.custom_minimum_size = Vector2(120, 74)
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.add_theme_font_size_override("font_size", 13)
 		b.pressed.connect(_on_item.bind(item))
 		b.gui_input.connect(_on_item_input.bind(item))
+		var pb := ProgressBar.new()
+		pb.show_percentage = false
+		pb.max_value = 1.0
+		pb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pb.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		pb.offset_left = 6
+		pb.offset_right = -6
+		pb.offset_top = -11
+		pb.offset_bottom = -6
+		pb.visible = false
+		b.add_child(pb)
 		grid_box.add_child(b)
 		item_buttons[item] = b
+		item_bars[item] = pb
 
 
 func _on_item(item: String) -> void:
@@ -395,16 +436,25 @@ func _process(_delta: float) -> void:
 	if game == null:
 		return
 	var p: PlayerState = game.players[pid]
+	var units := 0
+	for e in game.ents.values():
+		if e.owner_id == pid and e.kind == "unit":
+			units += 1
 	credits_label.text = "%d $" % int(p.credits)
-	income_label.text = "+%.1f $/s   Felder: %d" % [p.income, p.tiles]
+	income_label.text = "+%.1f/s" % p.income
+	stats_label.text = "Felder %d · Rohstoffe %d · Einheiten %d" % [p.tiles, p.res_tiles, units]
 	pause_label.visible = game.paused
+	clock_label.text = "%d:%02d" % [int(game.time) / 60, int(game.time) % 60]
 	for k in game.players.size():
 		var pl: PlayerState = game.players[k]
-		var tag := "[T%d] " % (pl.team + 1) if pl.team < 10 and game.remote else ""
-		bars[k]["l"].text = "%s%s %.1f %%%s" % [tag, pl.pname, pl.percent, " (weg)" if pl.left else (" (getrennt, %d s)" % ceili(pl.away_t) if pl.away_t > 0.0 else "")]
-		bars[k]["pb"].value = pl.percent / game.win_percent * 100.0
+		var tag := "T%d " % (pl.team + 1) if pl.team < 10 and game.remote else ""
+		var st := " (weg)" if pl.left else (" (getrennt, %d s)" % ceili(pl.away_t) if pl.away_t > 0.0 else "")
+		bars[k].text = "%s%s %d %%%s" % [tag, pl.pname, roundi(pl.percent), st]
+	share_bar.queue_redraw()
+	alert_panel.visible = Time.get_ticks_msec() < _alert_until
 	for item in item_buttons.keys():
 		_update_item_button(p, item)
+	_update_queue_label(p)
 	_update_info(p)
 	_update_squads(p)
 	overlay.queue_redraw()
@@ -412,25 +462,126 @@ func _process(_delta: float) -> void:
 
 func _update_item_button(p: PlayerState, item: String) -> void:
 	var b: Button = item_buttons[item]
+	var pb: ProgressBar = item_bars[item]
 	var d := Defs.get_def(item)
 	var q: Dictionary = p.queues[d["cat"]]
 	var reason := game.can_build(p, item)
 	var status := "%d $" % int(d["cost"])
 	var queued: int = q["list"].count(item)
-	if q["item"] == item:
+	var building := false
+	if reason != "":
+		status = reason
+	elif q["item"] == item:
 		queued += 1
 		if q["ready"]:
-			status = "BEREIT" if d["cat"] == "bld" else "wartet auf Platz"
+			status = "BEREIT – platzieren" if d["cat"] == "bld" else "wartet auf Platz"
 		else:
-			status = "%d %%" % int(100.0 * float(q["progress"]) / float(d["cost"]))
+			building = true
+			pb.value = float(q["progress"]) / float(d["cost"])
+			status = "%d %%" % int(100.0 * pb.value)
+	pb.visible = building
 	var cnt := "  ×%d" % queued if queued > 1 else ""
 	b.text = "%s%s\n%s" % [d["name"], cnt, status]
 	b.disabled = reason != ""
-	b.tooltip_text = reason if reason != "" else String(d.get("desc", ""))
+	b.tooltip_text = reason if reason != "" else "%s\nRechtsklick: abbrechen" % String(d.get("desc", ""))
 	if q["item"] == item and q["ready"] and d["cat"] == "bld":
 		b.modulate = Color(0.6, 1.0, 0.6) if int(Time.get_ticks_msec() / 400) % 2 == 0 else Color.WHITE
 	else:
 		b.modulate = Color.WHITE
+
+
+func _update_queue_label(p: PlayerState) -> void:
+	var q: Dictionary = p.queues[cat]
+	var names: Array = []
+	var counts := {}
+	var all: Array = ([q["item"]] if q["item"] != "" else []) + q["list"]
+	for it in all:
+		var nm := String(Defs.get_def(it)["name"])
+		if not counts.has(nm):
+			names.append(nm)
+		counts[nm] = counts.get(nm, 0) + 1
+	var parts: Array = []
+	for nm in names:
+		parts.append(nm if counts[nm] == 1 else "%s ×%d" % [nm, counts[nm]])
+	queue_label.text = "Warteschlange: " + (", ".join(parts) if not parts.is_empty() else "leer")
+
+
+# ---------------------------------------------------------------- Auswahl und Befehle unten
+
+func _build_selection_panel() -> void:
+	sel_panel = PanelContainer.new()
+	sel_panel.add_theme_stylebox_override("panel", UiStyle.panel())
+	sel_panel.anchor_left = 0.5
+	sel_panel.anchor_right = 0.5
+	sel_panel.anchor_top = 1.0
+	sel_panel.anchor_bottom = 1.0
+	sel_panel.offset_left = -290
+	sel_panel.offset_right = 290
+	sel_panel.offset_top = -126
+	sel_panel.offset_bottom = -8
+	root.add_child(sel_panel)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 12)
+	sel_panel.add_child(hb)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(92, 0)
+	left.add_theme_constant_override("separation", 5)
+	hb.add_child(left)
+	sel_portrait = PanelContainer.new()
+	sel_portrait.custom_minimum_size = Vector2(92, 64)
+	left.add_child(sel_portrait)
+	sel_code = UiStyle.label("", 26)
+	sel_code.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sel_code.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	sel_portrait.add_child(sel_code)
+	sel_hp = ProgressBar.new()
+	sel_hp.custom_minimum_size = Vector2(0, 6)
+	sel_hp.show_percentage = false
+	sel_hp.max_value = 1.0
+	left.add_child(sel_hp)
+	sel_hp_label = UiStyle.label("", 12, UiStyle.DIM)
+	sel_hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	left.add_child(sel_hp_label)
+
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 6)
+	hb.add_child(right)
+	info_label = UiStyle.label("", 13)
+	info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info_label.custom_minimum_size = Vector2(0, 36)
+	right.add_child(info_label)
+	cmd_box = HBoxContainer.new()
+	cmd_box.add_theme_constant_override("separation", 6)
+	right.add_child(cmd_box)
+	var atk := _hud_button("Angriff (F)", "Angriffsbewegung: danach Ziel mit Linksklick wählen. Unterwegs wird jeder Gegner bekämpft.")
+	atk.pressed.connect(func():
+		input.amove = true
+		show_message("Angriffsbewegung: Ziel mit Linksklick wählen"))
+	cmd_box.add_child(atk)
+	var stop := _hud_button("Stopp (X)", "Alle Befehle abbrechen und stehen bleiben")
+	stop.pressed.connect(func():
+		game.submit_command({"type": "stop", "player": pid, "units": input._ids(input.selected_units())})
+		_snd("cancel"))
+	cmd_box.add_child(stop)
+	deploy_btn = _hud_button("Bauhof aufbauen (B)", "Das Baufahrzeug wird auf seinem Feld zu einem Bauhof")
+	deploy_btn.pressed.connect(func(): game.submit_command({"type": "deploy", "player": pid, "units": input._ids(input.selected_units())}))
+	cmd_box.add_child(deploy_btn)
+	cmd_box.add_child(UiStyle.label("Rechtsklick: bewegen", 12, UiStyle.DIM))
+	auto_box = HBoxContainer.new()
+	auto_box.add_theme_constant_override("separation", 4)
+	right.add_child(auto_box)
+	var al := UiStyle.label("Auto (G)", 13, UiStyle.DIM)
+	al.custom_minimum_size = Vector2(62, 0)
+	auto_box.add_child(al)
+	for lvl in 4:
+		var b := _hud_button(["Aus", "Defensiv", "Offensiv", "Aggressiv"][lvl], AUTO_TIPS[lvl], true)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_color_override("font_pressed_color", AUTO_COLORS[lvl])
+		b.add_theme_color_override("font_hover_pressed_color", AUTO_COLORS[lvl])
+		b.pressed.connect(func(): input.set_auto(lvl))
+		auto_box.add_child(b)
+		auto_buttons.append(b)
 
 
 func _update_info(p: PlayerState) -> void:
@@ -439,34 +590,51 @@ func _update_info(p: PlayerState) -> void:
 		var e: Entity = game.ents.get(id)
 		if e != null:
 			sel.append(e)
+	sel_panel.visible = not sel.is_empty()
 	var has_mcv := false
-	if sel.is_empty():
-		info_label.text = "Nichts ausgewählt"
-	elif sel.size() == 1:
+	if sel.size() == 1:
 		var e: Entity = sel[0]
 		var owner_name: String = game.players[e.owner_id].pname
-		info_label.text = "%s (%s)\nLeben: %d / %d" % [e.def["name"], owner_name, int(e.hp), int(e.max_hp)]
+		info_label.text = "%s (%s)" % [e.def["name"], owner_name]
 		if e.kind == "unit" and e.owner_id == pid:
-			info_label.text += "\nEroberungskraft: %.1f" % float(e.def["power"])
+			info_label.text += " · Eroberungskraft %.1f" % float(e.def["power"])
+		if String(e.def.get("desc", "")) != "":
+			info_label.text += "\n" + String(e.def["desc"])
 		has_mcv = e.def.get("mcv", false) and e.owner_id == pid
-	else:
+		sel_code.text = SHORT.get(e.type, String(e.def["name"]).left(3))
+	elif sel.size() > 1:
 		var counts := {}
 		for e in sel:
 			counts[e.def["name"]] = counts.get(e.def["name"], 0) + 1
-			if e.def.get("mcv", false):
+			if e.def.get("mcv", false) and e.owner_id == pid:
 				has_mcv = true
-		var lines: Array = []
+		var parts: Array = []
 		for k in counts.keys():
-			lines.append("%d× %s" % [counts[k], k])
-		info_label.text = "%d ausgewählt\n%s" % [sel.size(), "\n".join(lines)]
+			parts.append("%d× %s" % [counts[k], k])
+		info_label.text = "%d ausgewählt: %s" % [sel.size(), ", ".join(parts)]
+		sel_code.text = "×%d" % sel.size()
+	if not sel.is_empty():
+		var hp := 0.0
+		var hp_max := 0.0
+		for e in sel:
+			hp += e.hp
+			hp_max += e.max_hp
+		var r := hp / maxf(1.0, hp_max)
+		sel_hp.value = r
+		sel_hp.add_theme_stylebox_override("fill", UiStyle.box(Color(0.2, 0.85, 0.3) if r > 0.6 else (Color(0.95, 0.8, 0.2) if r > 0.3 else Color(0.95, 0.25, 0.2)), Color(0, 0, 0, 0), 2, 0, 0))
+		sel_hp_label.text = "%d / %d" % [int(hp), int(hp_max)]
+		var col: Color = game.players[sel[0].owner_id].color
+		sel_portrait.add_theme_stylebox_override("panel", UiStyle.box(col.darkened(0.55), col, 4, 1, 4))
 	deploy_btn.visible = has_mcv
 	for k in new_auto_buttons.size():
 		new_auto_buttons[k].set_pressed_no_signal(k == p.new_auto)
-	var own_units: Array = sel.filter(func(e): return e.kind == "unit" and e.owner_id == pid and float(e.def["power"]) > 0.0)
-	auto_box.visible = not own_units.is_empty()
-	if not own_units.is_empty():
-		var mode: int = own_units[0].auto_mode
-		for e in own_units:
+	var own_units: Array = sel.filter(func(e): return e.kind == "unit" and e.owner_id == pid)
+	var fighters: Array = own_units.filter(func(e): return float(e.def["power"]) > 0.0)
+	cmd_box.visible = not own_units.is_empty()
+	auto_box.visible = not fighters.is_empty()
+	if not fighters.is_empty():
+		var mode: int = fighters[0].auto_mode
+		for e in fighters:
 			if e.auto_mode != mode:
 				mode = -1
 		for k in auto_buttons.size():
@@ -489,8 +657,63 @@ func _update_info(p: PlayerState) -> void:
 		own = "neutral (wird von %s eingenommen)" % game.players[g.capturer[hx]].pname
 	var txt := "Feld: %s\nBesitz: %s" % [t, own]
 	if g.terrain_ok(hx):
-		txt += "\nKontrolle: %d %%\nBelegt: %d / %d" % [int(g.control[hx]), g.occ[hx], Defs.HEX_CAPACITY]
+		txt += "\nKontrolle: %d %% · Belegt: %d / %d" % [int(g.control[hx]), g.occ[hx], Defs.HEX_CAPACITY]
 	tile_label.text = txt
+
+
+# ---------------------------------------------------------------- Minikarte, Warnung
+
+func _build_minimap() -> void:
+	mm_panel = PanelContainer.new()
+	mm_panel.add_theme_stylebox_override("panel", UiStyle.panel())
+	root.add_child(mm_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	mm_panel.add_child(vb)
+	minimap = Minimap.new()
+	vb.add_child(minimap)
+	minimap.setup(game, input.view, input.rig, input, pid, 240.0)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	vb.add_child(row)
+	var home := _hud_button("Basis (H)", "Kamera zum Bauhof")
+	home.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	home.pressed.connect(jump_to_base)
+	row.add_child(home)
+	var al := _hud_button("Alarm (Leertaste)", "Kamera zur letzten Warnung")
+	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	al.pressed.connect(jump_to_alert)
+	row.add_child(al)
+	mm_panel.anchor_top = 1.0
+	mm_panel.anchor_bottom = 1.0
+	mm_panel.offset_left = 8
+	mm_panel.offset_top = -minimap.custom_minimum_size.y - 62
+	mm_panel.offset_bottom = -8
+
+
+func jump_to_base() -> void:
+	for e in game.ents.values():
+		if e.owner_id == pid and e.type == "bauhof":
+			input.rig.focus(e.pos)
+			return
+
+
+## Kamera zur letzten Warnung (Angriff auf die Basis, verlorenes Feld); ohne Warnung zur Basis
+func jump_to_alert() -> void:
+	if _alert_hex >= 0:
+		input.rig.focus(game.grid.center(_alert_hex))
+	else:
+		jump_to_base()
+
+
+func _on_announce(player_id: int, key: String, hx: int) -> void:
+	if player_id != pid or hx < 0:
+		return
+	if key == "base_attack":
+		_alert_hex = hx
+		_alert_until = Time.get_ticks_msec() + 7000
+	elif key in ["tile_lost", "resource_lost"] and Time.get_ticks_msec() > _alert_until:
+		_alert_hex = hx
 
 
 func _draw_overlay() -> void:
@@ -635,12 +858,7 @@ func _end_screen(title: String, col: Color, text: String, btn: String, with_stat
 
 
 func _panel_style() -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.1, 0.12, 0.14, 0.94)
-	sb.border_color = Color(0.3, 0.35, 0.4)
-	sb.set_border_width_all(1)
-	sb.set_content_margin_all(8)
-	return sb
+	return UiStyle.panel()
 
 
 func _snd(sound: String) -> void:
@@ -662,13 +880,13 @@ func _build_squad_bar() -> void:
 	squad_box.anchor_bottom = 1.0
 	squad_box.offset_left = -330
 	squad_box.offset_right = 330
-	squad_box.offset_top = -66
-	squad_box.offset_bottom = -8
+	squad_box.offset_top = -192
+	squad_box.offset_bottom = -134
 	root.add_child(squad_box)
 	for n in range(1, 10):
 		var panel := PanelContainer.new()
 		panel.custom_minimum_size = Vector2(70, 56)
-		panel.add_theme_stylebox_override("panel", _panel_style())
+		panel.add_theme_stylebox_override("panel", UiStyle.box(Color(UiStyle.PANEL, 0.94), UiStyle.LINE, 4, 1, 5))
 		panel.mouse_filter = Control.MOUSE_FILTER_STOP
 		panel.tooltip_text = "Verband %d\nKlick: auswählen (Shift: dazu) · Doppelklick: hinspringen\nRechtsklick: Verstärkung hierhin\nStrg+%d: Auswahl als Verband · Strg+Shift+%d: hinzufügen" % [n, n, n]
 		var v := VBoxContainer.new()

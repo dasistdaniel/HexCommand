@@ -147,11 +147,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					hud.show_message("Pause gibt es nur im Einzelspiel")
 				else:
 					game.paused = not game.paused
-			KEY_H, KEY_SPACE:
-				for e in game.ents.values():
-					if e.owner_id == pid and e.type == "bauhof":
-						rig.focus(e.pos)
-						break
+			KEY_H:
+				hud.jump_to_base()
+			KEY_SPACE:
+				hud.jump_to_alert()
 			_:
 				if k.keycode >= KEY_1 and k.keycode <= KEY_9:
 					var n := int(k.keycode - KEY_0)

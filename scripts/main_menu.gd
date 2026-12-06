@@ -29,7 +29,8 @@ const CONTROLS := [
 		["Mittlere Maustaste ziehen", "Karte schieben"],
 		["Q / E, Shift + Mitte", "drehen und neigen"],
 		["Mausrad", "Zoom"],
-		["H", "zur Basis springen"]]],
+		["H", "zur Basis springen"],
+		["Leertaste", "zur letzten Warnung springen"]]],
 	["Sonstiges", [
 		["Minikarte Linksklick", "Kamera dorthin"],
 		["Minikarte Rechtsklick", "Einheiten schicken"],
