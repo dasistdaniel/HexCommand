@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Neue Version veröffentlichen: Build-Kennung schreiben, Windows/macOS exportieren,
+# Neue Version veröffentlichen: Build-Kennung schreiben, Windows/macOS/Linux exportieren,
 # Zips als GitHub-Release hochladen, Spielserver auf mediaqualle neu bauen.
 #
 #   tools/release.sh              alles
@@ -25,13 +25,15 @@ echo "$TAG" > build.txt
 echo "== Version $TAG"
 
 echo "== Export"
-rm -rf build/windows build/macos build/HexCommand-*.zip
-mkdir -p build/windows build/macos
+rm -rf build/windows build/macos build/linux build/HexCommand-*.zip
+mkdir -p build/windows build/macos build/linux
 godot --headless --path . --export-release "Windows" build/windows/HexCommand.exe >build/export.log 2>&1
 godot --headless --path . --export-release "macOS" build/macos/HexCommand-macOS.zip >>build/export.log 2>&1
-[ -f build/windows/HexCommand.exe ] && [ -f build/macos/HexCommand-macOS.zip ] \
+godot --headless --path . --export-release "Linux" build/linux/HexCommand.x86_64 >>build/export.log 2>&1
+[ -f build/windows/HexCommand.exe ] && [ -f build/macos/HexCommand-macOS.zip ] && [ -f build/linux/HexCommand.x86_64 ] \
 	|| { echo "Export fehlgeschlagen, siehe build/export.log" >&2; exit 1; }
 python3 -c "import shutil; shutil.make_archive('build/HexCommand-Windows', 'zip', 'build/windows')"
+python3 -c "import shutil; shutil.make_archive('build/HexCommand-Linux', 'zip', 'build/linux')"   # behält das Ausführrecht
 cp build/macos/HexCommand-macOS.zip build/
 ls -lh build/HexCommand-*.zip
 
@@ -39,9 +41,9 @@ ls -lh build/HexCommand-*.zip
 if [ -z "${NO_RELEASE:-}" ]; then
 	echo "== GitHub-Release"
 	git push -q origin HEAD
-	gh release create "$TAG" build/HexCommand-Windows.zip build/HexCommand-macOS.zip \
+	gh release create "$TAG" build/HexCommand-Windows.zip build/HexCommand-macOS.zip build/HexCommand-Linux.zip \
 		--title "HexCommand $TAG" --target "$(git rev-parse HEAD)" --latest \
-		--notes "Windows: HexCommand-Windows.zip entpacken, HexCommand.exe starten. macOS: HexCommand-macOS.zip entpacken, App mit Rechtsklick → Öffnen starten."
+		--notes "Windows: HexCommand-Windows.zip entpacken, HexCommand.exe starten. macOS: HexCommand-macOS.zip entpacken, App mit Rechtsklick → Öffnen starten. Linux (x86_64): HexCommand-Linux.zip entpacken, HexCommand.x86_64 starten."
 fi
 
 if [ -z "${NO_DEPLOY:-}" ]; then

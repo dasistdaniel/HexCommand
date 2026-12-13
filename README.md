@@ -40,7 +40,7 @@ Ohne Docker, z. B. zum Testen auf dem eigenen Rechner:
 godot --headless --path /home/daniel/HexConquer -- --server --port=7777 --name="Mein Server"
 ```
 
-## Spiel an Freunde weitergeben (Windows / macOS)
+## Spiel an Freunde weitergeben (Windows / macOS / Linux)
 
 Neue Version veröffentlichen (alles committet, `gh` angemeldet):
 
@@ -48,7 +48,7 @@ Neue Version veröffentlichen (alles committet, `gh` angemeldet):
 tools/release.sh
 ```
 
-Das Skript schreibt die Versionskennung (`v<Datum>-<Commit>`) nach `build.txt`, exportiert Windows und macOS nach `build/`, lädt beide Zips als [GitHub-Release](https://github.com/dasistdaniel/HexCommand/releases/latest) hoch und baut den Server auf mediaqualle neu. `NO_RELEASE=1` bzw. `NO_DEPLOY=1` lassen Upload bzw. Server-Update weg.
+Das Skript schreibt die Versionskennung (`v<Datum>-<Commit>`) nach `build.txt`, exportiert Windows, macOS und Linux nach `build/`, lädt die drei Zips als [GitHub-Release](https://github.com/dasistdaniel/HexCommand/releases/latest) hoch und baut den Server auf mediaqualle neu. `NO_RELEASE=1` bzw. `NO_DEPLOY=1` lassen Upload bzw. Server-Update weg.
 
 **Versionsprüfung:** Server und Spieler vergleichen die Kennung beim Beitreten. Bei einem anderen Stand weist der Server den Spieler ab und zeigt beide Versionen und einen anklickbaren Link auf das neueste Release. Ohne `build.txt` (Entwicklung) heißt die Version „dev“. Test: `tools/version_test.gd`.
 
@@ -56,6 +56,7 @@ Download für Freunde: https://github.com/dasistdaniel/HexCommand/releases/lates
 
 - **Windows:** Beim ersten Start warnt SmartScreen → „Weitere Informationen“ → „Trotzdem ausführen“. Beim LAN-Spiel fragt die Windows-Firewall nach, ob das Spiel ins Netz darf → erlauben.
 - **macOS:** Zip entpacken, `HexCommand.app` in „Programme“ ziehen, dann **Rechtsklick → Öffnen** (zweimal bestätigen). Klappt das nicht: Terminal, `xattr -cr /Applications/HexCommand.app`.
+- **Linux (x86_64):** Zip entpacken, `HexCommand.x86_64` starten. Fehlt das Ausführrecht: `chmod +x HexCommand.x86_64`.
 
 ## Regeln (Prototyp)
 
