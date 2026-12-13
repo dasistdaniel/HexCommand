@@ -5,7 +5,29 @@ extends RefCounted
 var id := 0
 var kind := "unit"          # "unit" oder "building"
 var type := ""
-var def: Dictionary = {}
+## Werte aus Defs; die oft gebrauchten stehen zusätzlich in eigenen Feldern (schneller als
+## das Nachschlagen im Dictionary, das bei vielen Einheiten viel Zeit kostet)
+var def: Dictionary = {}:
+	set(v):
+		def = v
+		slots = int(v.get("slots", 0))
+		speed = float(v.get("speed", 0.0))
+		power = float(v.get("power", 0.0))
+		reach = int(v.get("range", 0))
+		min_reach = int(v.get("min_range", 0))
+		armed = float(v.get("dmg", 0.0)) > 0.0
+		air = v.get("air", false)
+		aa = v.get("aa", false)
+		infantry = v.get("armor", "") == "inf"
+var slots := 0
+var speed := 0.0
+var power := 0.0
+var reach := 0
+var min_reach := 0
+var armed := false
+var air := false
+var aa := false
+var infantry := false
 var owner_id := 0
 var hp := 1.0
 var max_hp := 1.0
@@ -16,6 +38,7 @@ var path: Array[int] = []
 var pos := Vector3.ZERO
 var slot := Vector2.ZERO    # Position innerhalb des Feldes
 var settled := false
+var at_rest := false        # steht genau auf seinem Platz, muss nicht bewegt werden
 var facing := 0.0
 var aim := 0.0
 var cooldown := 0.0
@@ -36,8 +59,8 @@ func is_unit() -> bool:
 
 
 func is_air() -> bool:
-	return def.get("air", false)
+	return air
 
 
 func is_infantry() -> bool:
-	return kind == "unit" and def.get("armor", "") == "inf"
+	return infantry

@@ -1,7 +1,7 @@
 class_name MainMenu
 extends Control
 ## Hauptmenü: links die Navigation, rechts der Inhalt des gewählten Punkts
-## (Einzelspieler, Mehrspieler, Einstellungen, Steuerung).
+## (Einzelspieler, Mehrspieler, Einstellungen, Steuerung, Benchmark).
 
 const GOLD := Color(0.94, 0.72, 0.25)
 const BG := Color(0.07, 0.094, 0.118)
@@ -9,7 +9,7 @@ const PANEL := Color(0.105, 0.137, 0.17)
 const LINE := Color(0.2, 0.25, 0.3)
 const DIM := Color(0.6, 0.66, 0.72)
 const NAV := [["single", "Einzelspieler"], ["multi", "Mehrspieler"], ["settings", "Einstellungen"],
-	["controls", "Steuerung"], ["quit", "Beenden"]]
+	["controls", "Steuerung"], ["bench", "Benchmark"], ["quit", "Beenden"]]
 const SIZE_NAMES := ["Klein", "Mittel", "Groß"]
 const SIZE_INFO := ["32×24 Felder, kurze Partie", "44×32 Felder, etwa 15 Minuten", "60×44 Felder, lange Partie"]
 
@@ -265,6 +265,7 @@ func show_page(key: String) -> void:
 		match pkey:
 			"single": p = _build_single()
 			"multi": p = _build_multi()
+			"bench": p = _build_bench()
 			_: p = _build_settings()
 		_pages[pkey] = p
 		_content.add_child(p)
@@ -387,6 +388,31 @@ func start_single() -> void:
 		"win": NetProto.WINS[int(GameSettings.get_v("single/win"))], "players": players}
 	hud.close_menu()
 	main.start_game(cfg)
+
+
+func _build_bench() -> Control:
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 18)
+	_heading(vb, "Benchmark")
+	var text := Label.new()
+	text.text = "Vier KIs kämpfen gegeneinander, dazu rückt in Stufen immer mehr Verstärkung an. Gemessen wird, bis wie viele Einheiten das Spiel auf diesem Rechner flüssig bleibt (60 FPS) und bis wie viele es noch spielbar ist (30 FPS).\n\nGemessen wird mit deinen Grafikeinstellungen, nur VSync und Bildraten-Grenze sind währenddessen aus. Das dauert je nach Rechner etwa ein bis drei Minuten. Am besten andere Programme schließen und das Fenster im Vordergrund lassen."
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(text)
+	var last := String(GameSettings.get_or("bench/last", ""))
+	if last != "":
+		_section(vb, "Letztes Ergebnis")
+		var l := Label.new()
+		l.text = last
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		vb.add_child(l)
+	var grow := Control.new()
+	grow.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(grow)
+	var start := _primary_button("Benchmark starten")
+	start.size_flags_horizontal = Control.SIZE_SHRINK_END
+	start.pressed.connect(func(): main.start_benchmark())
+	vb.add_child(start)
+	return vb
 
 
 func _build_settings() -> Control:

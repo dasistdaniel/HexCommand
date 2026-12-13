@@ -217,8 +217,7 @@ func _try_place() -> void:
 
 
 func _screen_pos(e: Entity) -> Variant:
-	var nd: Node3D = view.nodes.get(e.id)
-	var wp: Vector3 = e.pos if nd == null else nd.global_position
+	var wp := view.world_pos(e)
 	wp.y += 0.15
 	if rig.cam.is_position_behind(wp):
 		return null

@@ -23,6 +23,11 @@ var px := PackedFloat32Array()
 var pz := PackedFloat32Array()
 var nbs: Array = []
 var astar := AStar2D.new()
+var _tops := PackedFloat32Array()     # Höhen und Tempo je Feld, fest sobald die Karte steht
+var _speeds := PackedFloat32Array()
+const CACHE_RADIUS := 12
+var _radius_cache: Array = []         # Radius -> Feld -> Felder im Umkreis
+var _ring_cache: Array = []           # Abstand -> Feld -> Felder mit genau diesem Abstand
 
 
 func _init(width: int, hgt: int) -> void:
@@ -50,6 +55,11 @@ func _init(width: int, hgt: int) -> void:
 	building.fill(0)
 	occ.fill(0)
 	nbs.resize(n)
+	for k in CACHE_RADIUS + 1:
+		var a: Array = []
+		a.resize(n)
+		_radius_cache.append(a)
+		_ring_cache.append(a.duplicate())
 	for row in h:
 		for col in w:
 			var i := row * w + col
@@ -84,6 +94,10 @@ func dist(a: int, b: int) -> int:
 
 
 func top_y(i: int) -> float:
+	return _tops[i] if not _tops.is_empty() else _calc_top_y(i)
+
+
+func _calc_top_y(i: int) -> float:
 	match terrain[i]:
 		Defs.T_WATER:
 			return 0.06
@@ -123,13 +137,53 @@ func walkable(i: int) -> bool:
 
 
 func speed_factor(i: int) -> float:
+	return _speeds[i] if not _speeds.is_empty() else _calc_speed_factor(i)
+
+
+func _calc_speed_factor(i: int) -> float:
 	var f := 0.6 if terrain[i] == Defs.T_FOREST else 1.0
 	if height[i] > 0:
 		f *= 0.85
 	return f
 
 
+## Felder mit genau diesem Abstand (leer, sobald der Ring ganz außerhalb der Karte liegt)
+func ring(i: int, radius: int) -> PackedInt32Array:
+	if radius > CACHE_RADIUS:
+		return _calc_ring(i, radius)
+	var c: Array = _ring_cache[radius]
+	if c[i] == null:
+		c[i] = _calc_ring(i, radius)
+	return c[i]
+
+
+func _calc_ring(i: int, radius: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if radius == 0:
+		out.append(i)
+		return out
+	var q := cq[i] - radius
+	var r := cr[i] + radius
+	for dir in [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]]:
+		for k in radius:
+			var j := from_cube(q, r)
+			if j >= 0:
+				out.append(j)
+			q += dir[0]
+			r += dir[1]
+	return out
+
+
 func in_radius(i: int, radius: int) -> PackedInt32Array:
+	if radius > CACHE_RADIUS or radius < 0:
+		return _calc_in_radius(i, radius)
+	var c: Array = _radius_cache[radius]
+	if c[i] == null:
+		c[i] = _calc_in_radius(i, radius)
+	return c[i]
+
+
+func _calc_in_radius(i: int, radius: int) -> PackedInt32Array:
 	var out := PackedInt32Array()
 	var q0 := cq[i]
 	var r0 := cr[i]
@@ -145,6 +199,15 @@ func in_radius(i: int, radius: int) -> PackedInt32Array:
 
 func setup_astar() -> void:
 	astar.clear()
+	_tops.clear()
+	_speeds.clear()
+	var tops := PackedFloat32Array()
+	var speeds := PackedFloat32Array()
+	for i in n:
+		tops.append(_calc_top_y(i))
+		speeds.append(_calc_speed_factor(i))
+	_tops = tops
+	_speeds = speeds
 	for i in n:
 		if terrain_ok(i):
 			astar.add_point(i, Vector2(px[i], pz[i]), 1.0 / speed_factor(i))

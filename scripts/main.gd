@@ -6,6 +6,7 @@ var hud: Hud
 var demo_game: GameState
 var demo_view: WorldView
 var demo_rig: CameraRig
+var bench: Benchmark
 var last_cfg: Dictionary = {}   # letztes Einzelspiel, für "Neu starten"
 var reconnecting := false
 var _reconnect_id := 0
@@ -29,6 +30,8 @@ func _ready() -> void:
 	add_child(audio)
 	_new_hud()
 	hud.show_menu()
+	if "--benchmark" in args:
+		call_deferred("start_benchmark")
 	# Automatischer Start für Tests: godot -- --autostart
 	if "--fast" in args:
 		Engine.time_scale = 10.0
@@ -91,6 +94,27 @@ func _on_demo_over(_team: int, g: GameState) -> void:
 	if demo_game == g:   # Menü noch offen: nächstes Gefecht
 		stop_demo()
 		start_demo()
+
+
+# ---------------------------------------------------------------- Benchmark
+
+func start_benchmark() -> void:
+	mp_leave()   # kein Netzspiel darf mitten in die Messung starten
+	stop_demo()
+	hud.close_menu()
+	bench = Benchmark.new()
+	bench.closed.connect(end_benchmark)
+	bench.restart.connect(func():
+		bench.free()
+		start_benchmark(), CONNECT_DEFERRED)
+	add_child(bench)
+
+
+func end_benchmark() -> void:
+	bench.queue_free()
+	bench = null
+	hud.show_menu()
+	(hud.menu as MainMenu).show_page("bench")
 
 
 func _new_hud() -> void:

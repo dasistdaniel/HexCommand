@@ -105,6 +105,15 @@ Die Tasten für Befehle, Kamera, Chat, Pause und Musik lassen sich unter **Einst
 
 Baumenü: Linksklick = in Auftrag geben bzw. fertiges Gebäude platzieren, Rechtsklick = abbrechen (Geld zurück).
 
+## Benchmark
+
+Im Hauptmenü unter **Benchmark** (oder `godot --path /home/daniel/HexConquer -- --benchmark`): Vier KIs kämpfen auf einer festen großen Karte, die Zahl der Einheiten steigt in Stufen. Das Ergebnis sind zwei Zahlen: Einheiten bei flüssigen 60 FPS und bei noch spielbaren 30 FPS, dazu ein Diagramm und was die langsamsten Bilder aufhält.
+
+- Eine Stufe hält eine Bildrate, wenn höchstens ein Bild pro Sekunde länger braucht als erlaubt; der Durchschnitt allein würde kurze Hänger verstecken. Eine verfehlte Stufe wird einmal wiederholt.
+- Gemessen wird mit den eigenen Grafikeinstellungen, VSync und Bildraten-Grenze sind währenddessen aus. Die Kamera ist so weit herausgezoomt wie im Spiel möglich.
+- Nach der Messung läuft das Gefecht ohne weitere Verstärkung weiter; das Ergebnis lässt sich mit Esc aus- und wieder einblenden.
+- Nicht enthalten: Sichtberechnung, Oberfläche und Ton eines menschlichen Spielers. Im echten Spiel liegt die Grenze deshalb etwas niedriger.
+
 ## Aufbau
 
 | Datei | Inhalt |
@@ -119,8 +128,9 @@ Baumenü: Linksklick = in Auftrag geben bzw. fertiges Gebäude platzieren, Recht
 | `scripts/stats_chart.gd` | Verlaufsdiagramm auf dem Endbildschirm |
 | `scripts/hud.gd`, `ui_style.gd` | Spieloberfläche: Leiste mit Kartenanteil, Warnbanner, Baumenü, Auswahl mit Befehlen, Verbände, Endbildschirm; gemeinsames Aussehen |
 | `scripts/main_menu.gd`, `game_settings.gd` | Hauptmenü (Einzelspieler, Mehrspieler, Einstellungen, Steuerung), gespeicherte Einstellungen |
+| `scripts/benchmark.gd` | Benchmark: Ablauf, Messung, Ergebnisanzeige |
 | `scripts/lobby_ui.gd` | Mehrspieler-Menü, LAN-Suche, Raumliste, Lobby mit Chat |
-| `scripts/world_view.gd` | 3D-Darstellung, Platzhalter-Modelle |
+| `scripts/world_view.gd`, `shape_batch.gd` | 3D-Darstellung, Platzhalter-Modelle; gleiche Einheiten (und Lebensbalken) werden gruppiert gezeichnet |
 | `scripts/camera_rig.gd`, `input_controller.gd`, `hud.gd` | Kamera, Eingabe, Oberfläche |
 | `tools/sim_test.gd` | KI gegen KI ohne Grafik, gibt den Spielverlauf aus |
 

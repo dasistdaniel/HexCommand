@@ -1,0 +1,534 @@
+class_name Benchmark
+extends CanvasLayer
+## Leistungstest: vier KIs kämpfen auf einer festen Karte, die Zahl der Einheiten steigt in Stufen.
+## Gemessen wird, bis wie viele Einheiten das Spiel 60 bzw. 30 Bilder pro Sekunde hält.
+## Danach läuft das Gefecht ohne weitere Verstärkung hinter dem (ausblendbaren) Ergebnis weiter.
+##
+## Eine Stufe hält eine Bildrate, wenn höchstens ein Bild pro Sekunde länger braucht als erlaubt.
+## "low" ist die Bildrate dieses Grenzbilds, also des langsamsten nach Abzug von einem Bild je Sekunde.
+
+signal closed
+signal restart
+
+const MAP := Vector2i(60, 44)
+const MAP_SEED := 4711
+const START_UNITS := 50
+const MAX_UNITS := 5000
+const WARM_SECS := 2.0          # nach Erreichen der Stufe: einschwingen lassen
+const FILL_MAX_SECS := 12.0     # so lange höchstens auf die volle Einheitenzahl warten
+const MEASURE_SECS := 5.0
+const SPAWN_STEP := 0.05        # Verstärkung häppchenweise, damit sie selbst nicht ruckelt
+const SPAWN_PER_STEP := 6
+const GOOD := 60.0
+const PLAYABLE := 30.0
+## Mischung der Verstärkung (Gewichte), angelehnt an das, was die KI selbst baut
+const MIX := {"schuetze": 36, "raketen": 18, "scharf": 8, "buggy": 12, "panzer": 14,
+	"artillerie": 6, "flak": 3, "heli": 3}
+
+var game: GameState
+var view: WorldView
+var rig: CameraRig
+var stages: Array = []          # {"units", "avg", "low", "slow": mittlere Zeiten der langsamsten Bilder in ms}
+var done := false
+var aborted := false
+var unfocused := false
+
+var _rng := RandomNumberGenerator.new()
+var _types: Array = []
+var _target := START_UNITS
+var _phase := "fill"            # fill -> warm -> measure
+var _phase_t := 0.0
+var _spawn_t := 0.0
+var _own: Array = []            # je Spieler seine begehbaren Felder, für die Verstärkung
+var _own_t := 0.0
+var _last_us := 0
+var _frames := PackedFloat32Array()
+var _unit_sum := 0.0
+var _parts: Array = []          # je Bild: [Logik, Darstellung, GPU, Verstärkung] in ms
+var _last_parts := [0.0, 0.0, 0.0, 0.0]
+var _first_try: Dictionary = {} # Messung, die gerade wiederholt wird
+var _live_t := 0.0
+var _live_n := 0
+var _root: Control
+var _live: Label
+var _info: Label
+var _result: Control            # Ergebnisfenster, ausblendbar
+var _after: Control             # kleine Leiste, solange das Ergebnis ausgeblendet ist
+
+
+func _ready() -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	_rng.seed = MAP_SEED
+	for t in MIX.keys():
+		for k in MIX[t]:
+			_types.append(t)
+	_build_world()
+	_build_overlay()
+	_last_us = Time.get_ticks_usec()
+
+
+func _exit_tree() -> void:
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), false)
+	GameSettings.apply_video()   # VSync und Bildraten-Grenze wie eingestellt
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not done:
+		unfocused = true
+
+
+func _build_world() -> void:
+	var players: Array = []
+	for k in 4:
+		players.append({"name": "KI %d" % (k + 1), "color": Defs.COLORS[k],
+			"faction": k % Defs.FACTIONS.size(), "ai": true, "difficulty": 1})
+	game = GameState.new()
+	add_child(game)
+	# Siegziel unerreichbar: das Gefecht soll bis zum Ende der Messung laufen
+	game.setup({"w": MAP.x, "h": MAP.y, "seed": MAP_SEED, "win": 1000.0, "players": players})
+	for ai in game.ais:
+		ai.rng.seed = MAP_SEED + ai.pid
+	_share_map()
+	view = WorldView.new()
+	view.spectator = true
+	add_child(view)
+	view.setup(game, 0)
+	# Beide werden von hier aus aufgerufen, so lässt sich ihre Rechenzeit messen
+	game.set_process(false)
+	view.set_process(false)
+	rig = CameraRig.new()
+	rig.demo = true
+	rig.spin = 0.0
+	add_child(rig)
+	rig.grid = game.grid
+	rig.dist = 60.0             # so weit weg, wie man im Spiel herauszoomen kann
+	rig.pitch = -1.0
+	rig.focus(Vector3(MAP.x * 0.5 * Defs.HEX_W, 0, MAP.y * 0.5 * Defs.ROW_H))
+
+
+## Karte von Anfang an aufteilen (jedes Feld an die nächste Basis): so treffen die Fronten
+## sofort aufeinander und es wird im Gefecht gemessen, nicht beim Besetzen leerer Felder
+func _share_map() -> void:
+	var bases: Array = game.ents.values().filter(func(e): return e.type == "bauhof")
+	for i in game.grid.n:
+		if not game.grid.terrain_ok(i):
+			continue
+		var best: Entity = bases[0]
+		for b in bases:
+			if game.grid.dist(i, b.hex) < game.grid.dist(i, best.hex):
+				best = b
+		game.grid.tile_owner[i] = best.owner_id
+		game.grid.control[i] = 100.0
+
+
+# ---------------------------------------------------------------- Ablauf
+
+func _process(delta: float) -> void:
+	if done:
+		game._process(delta)
+		view._process(delta)
+		_update_live(delta)
+		return
+	var now := Time.get_ticks_usec()
+	var frame := (now - _last_us) / 1000000.0
+	_last_us = now
+	if _phase == "measure":
+		_frames.append(frame)
+		_unit_sum += unit_count()
+		_parts.append(_last_parts)   # die Bildzeit umfasst die Arbeit des vorigen Durchlaufs
+
+	var ts := Time.get_ticks_usec()
+	_spawn_t += delta
+	if _spawn_t >= SPAWN_STEP:
+		_spawn_t = 0.0
+		_reinforce()
+	var t0 := Time.get_ticks_usec()
+	game._process(delta)
+	var t1 := Time.get_ticks_usec()
+	view._process(delta)
+	var t2 := Time.get_ticks_usec()
+	_last_parts = [(t1 - t0) / 1000.0, (t2 - t1) / 1000.0,
+		RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), (t0 - ts) / 1000.0]
+
+	_phase_t += frame
+	match _phase:
+		"fill":
+			if unit_count() >= int(_target * 0.98) or _phase_t >= FILL_MAX_SECS:
+				_set_phase("warm")
+		"warm":
+			if _phase_t >= WARM_SECS:
+				_set_phase("measure")
+		"measure":
+			if _phase_t >= MEASURE_SECS:
+				_finish_stage()
+	if not done:
+		_update_live(frame)
+
+
+func _set_phase(p: String) -> void:
+	_phase = p
+	_phase_t = 0.0
+	if p == "measure":
+		_frames.clear()
+		_unit_sum = 0.0
+		_parts = []
+
+
+## Bildrate, die bis auf ein Bild pro Sekunde alle Bilder erreichen
+static func low_fps(frames: PackedFloat32Array) -> float:
+	if frames.is_empty():
+		return 0.0
+	var total := 0.0
+	for f in frames:
+		total += f
+	var sorted := frames.duplicate()
+	sorted.sort()
+	var k := clampi(sorted.size() - 1 - int(total), 0, sorted.size() - 1)
+	return 1.0 / maxf(sorted[k], 0.000001)
+
+
+## Woraus die count langsamsten Bilder der Messung im Mittel bestanden (siehe _parts)
+func _slow_parts(count: int) -> Array:
+	var idx: Array = range(_frames.size())
+	idx.sort_custom(func(a, b): return _frames[a] > _frames[b])
+	idx = idx.slice(0, maxi(count, 1))
+	var out := [0.0, 0.0, 0.0, 0.0]
+	for i in idx:
+		for k in 4:
+			out[k] += _parts[i][k] / idx.size()
+	return out
+
+
+func _finish_stage() -> void:
+	var n := float(_frames.size())
+	var total := 0.0
+	for f in _frames:
+		total += f
+	var st := {"units": roundi(_unit_sum / n), "avg": n / total, "low": low_fps(_frames), "slow": _slow_parts(int(total) * 2)}
+	var missed := _missed(st["low"])
+	if _first_try.is_empty():
+		if missed:
+			# einmal wiederholen: ein einzelner Hänger von außen soll nicht zählen
+			_first_try = st
+			_set_phase("fill")
+			return
+	else:
+		if _first_try["low"] > st["low"]:
+			st = _first_try
+		_first_try = {}
+	stages.append(st)
+	print("Benchmark: %d Einheiten, %d FPS, langsamste Bilder %d FPS (davon Logik %.1f ms, Darstellung %.1f ms, GPU %.1f ms, Verstärkung %.1f ms)" % (
+		[st["units"], st["avg"], st["low"]] + st["slow"]))
+	if st["low"] < PLAYABLE or st["units"] >= MAX_UNITS:
+		_finish()
+		return
+	var cur := maxi(_target, unit_count())
+	_target = cur + (50 if cur < 500 else (100 if cur < 1500 else 250))
+	_set_phase("fill")
+
+
+## Unterschreitet die Messung eine Grenze, die bisher gehalten wurde?
+func _missed(low: float) -> bool:
+	if low < PLAYABLE:
+		return true
+	return low < GOOD and limit(stages, GOOD) == (stages[-1]["units"] if not stages.is_empty() else 0)
+
+
+## Einheitenzahl der letzten Stufe, bevor die Bildrate fps zum ersten Mal unterschritten wurde (0 = nie gehalten)
+static func limit(list: Array, fps: float) -> int:
+	var best := 0
+	for st in list:
+		if st["low"] < fps:
+			break
+		best = st["units"]
+	return best
+
+
+func unit_count() -> int:
+	var n := 0
+	for e in game.ents.values():
+		if e.kind == "unit":
+			n += 1
+	return n
+
+
+## Fehlende Einheiten ergänzen: auf eigenen Feldern, zuerst beim Spieler mit den wenigsten
+func _reinforce() -> void:
+	var have := [0, 0, 0, 0]
+	for e in game.ents.values():
+		if e.kind == "unit":
+			have[e.owner_id] += 1
+		elif e.type == "bauhof":
+			e.hp = e.max_hp   # niemand scheidet aus, sonst bricht die Last weg
+	var missing: int = _target - (have[0] + have[1] + have[2] + have[3])
+	if missing <= 0:
+		return
+	if _own.is_empty() or game.time - _own_t > 2.0:
+		_own_t = game.time
+		_own = [[], [], [], []]
+		for i in game.grid.n:
+			var o := game.grid.tile_owner[i]
+			if o >= 0 and game.grid.walkable(i):
+				_own[o].append(i)
+	for k in mini(missing, SPAWN_PER_STEP):
+		var pid := 0
+		for p in range(1, 4):
+			if have[p] < have[pid]:
+				pid = p
+		have[pid] += 1
+		if _own[pid].is_empty():
+			continue
+		var type: String = _types[_rng.randi() % _types.size()]
+		var from: int = _own[pid][_rng.randi() % _own[pid].size()]
+		var hx := game._free_hex_near(from, int(Defs.UNITS[type]["slots"]))
+		if hx >= 0:
+			game.spawn_unit(pid, type, hx, game.grid.center(hx))
+
+
+# ---------------------------------------------------------------- Anzeige während der Messung
+
+func _build_overlay() -> void:
+	_root = Control.new()
+	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.theme = UiStyle.theme()
+	add_child(_root)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiStyle.panel())
+	panel.position = Vector2(16, 16)
+	panel.custom_minimum_size = Vector2(380, 0)
+	_root.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	panel.add_child(vb)
+	vb.add_child(UiStyle.label("Benchmark läuft", 18, UiStyle.GOLD))
+	_live = UiStyle.label("", 24)
+	vb.add_child(_live)
+	_info = UiStyle.label("", 14, UiStyle.DIM)
+	vb.add_child(_info)
+	var b := _button("Abbrechen (Esc)")
+	b.pressed.connect(cancel)
+	vb.add_child(b)
+
+
+func _button(text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(150, 38)
+	return b
+
+
+func _update_live(frame: float) -> void:
+	_live_t += frame
+	_live_n += 1
+	if _live_t < 0.5:
+		return
+	_live.text = "%d Einheiten · %d FPS" % [unit_count(), roundi(_live_n / _live_t)]
+	_live_t = 0.0
+	_live_n = 0
+	if done:
+		return
+	var what: String = {"fill": "Verstärkung rückt an", "warm": "gleich wird gemessen", "measure": "Messung läuft"}[_phase]
+	var txt := "Stufe %d: %s%s" % [_target, what, "" if _first_try.is_empty() else " (Wiederholung)"]
+	if not stages.is_empty():
+		var st: Dictionary = stages[-1]
+		txt += "\nZuletzt: %d Einheiten, im Schnitt %d FPS,\nlangsamste Bilder %d FPS" % [st["units"], st["avg"], st["low"]]
+	_info.text = txt
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		if done:
+			show_result(not _result.visible)
+		else:
+			cancel()
+
+
+## Abbruch: zeigt an, was bis dahin gemessen wurde
+func cancel() -> void:
+	if done:
+		return
+	if stages.is_empty():
+		done = true
+		closed.emit()
+		return
+	aborted = true
+	_finish()
+
+
+# ---------------------------------------------------------------- Ergebnis
+
+func _finish() -> void:
+	done = true
+	GameSettings.apply_video()   # ab jetzt wieder VSync und Bildraten-Grenze wie eingestellt
+	if not aborted:
+		GameSettings.set_v("bench/last", "%s · %s\n%s" % [
+			Time.get_datetime_string_from_system(false, true).substr(0, 16), summary(), settings_text()])
+	print("Benchmark-Ergebnis: ", summary(), " | ", settings_text())
+	_root.queue_free()
+	_build_result()
+	_build_after()
+	show_result(true)
+
+
+## Text zu einer Grenze, z. B. "450", "unter 50" oder "über 700" (Grenze nicht erreicht)
+func limit_text(fps: float) -> String:
+	var n := limit(stages, fps)
+	if n == 0:
+		return "unter %d" % stages[0]["units"]
+	if stages[-1]["low"] >= fps and n == stages[-1]["units"]:
+		return "über %d" % n
+	return str(n)
+
+
+func summary() -> String:
+	return "60 FPS: %s Einheiten, 30 FPS: %s Einheiten" % [limit_text(GOOD), limit_text(PLAYABLE)]
+
+
+static func settings_text() -> String:
+	var sz := DisplayServer.window_get_size()
+	var aa: String = ["aus", "2×", "4×"][clampi(int(GameSettings.get_v("video/msaa")), 0, 2)]
+	return "%d×%d, 3D-Auflösung %d %%, Schatten %s, Kantenglättung %s\n%s, %s" % [sz.x, sz.y,
+		int(GameSettings.get_v("video/scale")), "an" if GameSettings.get_v("video/shadows") else "aus", aa,
+		RenderingServer.get_video_adapter_name(), OS.get_processor_name()]
+
+
+## Was die langsamsten Bilder der letzten Stufe am meisten aufgehalten hat
+func bottleneck() -> String:
+	var slow: Array = stages[-1]["slow"]
+	var parts := [["die Spiellogik (Prozessor)", slow[0]], ["das Aktualisieren der Figuren (Prozessor)", slow[1]],
+		["die Grafikkarte", slow[2]]]
+	parts.sort_custom(func(a, b): return a[1] > b[1])
+	return "Die langsamsten Bilder bremst zuletzt vor allem %s: etwa %.0f ms (60 FPS erlauben 17, 30 FPS 33)" % parts[0]
+
+
+func _build_result() -> void:
+	_root = Control.new()
+	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.theme = UiStyle.theme()
+	add_child(_root)
+	var shade := ColorRect.new()
+	shade.color = Color(UiStyle.BG, 0.35)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_result = Control.new()
+	_result.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.add_child(_result)
+	_result.add_child(shade)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_result.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiStyle.box(UiStyle.PANEL, UiStyle.LINE, 8, 1, 28))
+	center.add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	panel.add_child(vb)
+	vb.add_child(UiStyle.label("Benchmark abgebrochen" if aborted else "Benchmark-Ergebnis", 26))
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 56)
+	vb.add_child(hb)
+	for row in [[GOOD, "Einheiten bei flüssigen 60 FPS", UiStyle.GREEN], [PLAYABLE, "Einheiten bei spielbaren 30 FPS", UiStyle.GOLD]]:
+		var col := VBoxContainer.new()
+		hb.add_child(col)
+		col.add_child(UiStyle.label(limit_text(row[0]), 46, row[2]))
+		col.add_child(UiStyle.label(row[1], 15, UiStyle.DIM))
+	var chart := Chart.new()
+	chart.stages = stages
+	chart.custom_minimum_size = Vector2(760, 260)
+	vb.add_child(chart)
+	vb.add_child(UiStyle.label(bottleneck(), 15))
+	vb.add_child(UiStyle.label(settings_text(), 14, UiStyle.DIM))
+	if unfocused:
+		vb.add_child(UiStyle.label("Das Fenster war zeitweise nicht im Vordergrund, das kann das Ergebnis verfälschen.", 14, UiStyle.RED))
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 10)
+	vb.add_child(foot)
+	var copy := _button("Ergebnis kopieren")
+	copy.pressed.connect(func():
+		DisplayServer.clipboard_set("HexCommand-Benchmark (%s)\n%s\n%s" % [NetProto.build_id(), summary(), settings_text()])
+		copy.text = "Kopiert")
+	foot.add_child(copy)
+	var again := _button("Nochmal messen")
+	again.pressed.connect(func(): restart.emit())
+	foot.add_child(again)
+	var hide_btn := _button("Ausblenden (Esc)")
+	hide_btn.pressed.connect(show_result.bind(false))
+	foot.add_child(hide_btn)
+	foot.add_child(_menu_button())
+
+
+func _menu_button() -> Button:
+	var b := _button("Zum Hauptmenü")
+	b.pressed.connect(func(): closed.emit())
+	return b
+
+
+## Leiste oben links bei ausgeblendetem Ergebnis
+func _build_after() -> void:
+	_after = PanelContainer.new()
+	_after.add_theme_stylebox_override("panel", UiStyle.panel())
+	_after.position = Vector2(16, 16)
+	_root.add_child(_after)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	_after.add_child(vb)
+	_live = UiStyle.label("", 24)
+	vb.add_child(_live)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 10)
+	vb.add_child(hb)
+	var b := _button("Ergebnis anzeigen (Esc)")
+	b.pressed.connect(show_result.bind(true))
+	hb.add_child(b)
+	hb.add_child(_menu_button())
+
+
+func show_result(on: bool) -> void:
+	_result.visible = on
+	_after.visible = not on
+
+
+## Bildrate über der Einheitenzahl: Durchschnitt und langsamste Bilder
+class Chart extends Control:
+	const TOP := 150.0
+	const PAD := Vector2(44, 24)
+	var stages: Array = []
+
+	func _draw() -> void:
+		var font := get_theme_default_font()
+		var w := size.x - PAD.x - 12.0
+		var h := size.y - PAD.y - 26.0
+		var x_max := 100.0
+		for st in stages:
+			x_max = maxf(x_max, st["units"])
+		var to_px := func(u: float, fps: float) -> Vector2:
+			return Vector2(PAD.x + w * u / x_max, 26.0 + h * (1.0 - minf(fps, TOP) / TOP))
+		for fps in [0, 30, 60, 90, 120, 150]:
+			var y: float = to_px.call(0.0, fps).y
+			if fps == 60 or fps == 30:
+				draw_dashed_line(Vector2(PAD.x, y), Vector2(PAD.x + w, y), UiStyle.GREEN if fps == 60 else UiStyle.GOLD, 1.5, 6.0)
+			else:
+				draw_line(Vector2(PAD.x, y), Vector2(PAD.x + w, y), Color(1, 1, 1, 0.08))
+			draw_string(font, Vector2(4, y + 5), ("%d+" if fps == 150 else "%d") % fps, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UiStyle.DIM)
+		var step := 50.0
+		while x_max / step > 10.0:
+			step *= 2.0
+		var u := 0.0
+		while u <= x_max + 0.01:
+			draw_string(font, Vector2(to_px.call(u, 0.0).x - 10, size.y - 6), str(int(u)), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UiStyle.DIM)
+			u += step
+		var lx := PAD.x
+		for line in [["avg", "FPS im Schnitt", Color(0.45, 0.65, 0.95)], ["low", "langsamste Bilder (entscheidend)", Color(1.0, 1.0, 1.0)]]:
+			var pts := PackedVector2Array()
+			for st in stages:
+				pts.append(to_px.call(st["units"], st[line[0]]))
+			if pts.size() >= 2:
+				draw_polyline(pts, line[2], 2.5, true)
+			for p in pts:
+				draw_circle(p, 3.5, line[2])
+			draw_circle(Vector2(lx + 5, 9), 5.0, line[2])
+			draw_string(font, Vector2(lx + 16, 14), line[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UiStyle.DIM)
+			lx += 150.0

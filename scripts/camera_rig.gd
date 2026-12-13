@@ -10,6 +10,7 @@ var yaw := 0.0
 var pitch := -0.95
 var dist := 14.0
 var demo := false          # Hauptmenü: Kamera kreist von selbst, keine Eingaben
+var spin := 0.035          # Drehung pro Sekunde in der Demo
 var locked := false        # Pausenmenü offen: keine Eingaben
 var _rot_drag := false
 var _rotate_mode := false
@@ -30,7 +31,7 @@ func focus(p: Vector3) -> void:
 
 func _process(delta: float) -> void:
 	if demo:
-		yaw += 0.035 * delta
+		yaw += spin * delta
 		var o := Vector3(0, 0, dist).rotated(Vector3.RIGHT, pitch).rotated(Vector3.UP, yaw)
 		cam.position = target + o
 		cam.look_at(target, Vector3.UP)

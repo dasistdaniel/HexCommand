@@ -14,6 +14,10 @@ var _tex: ImageTexture
 var _t := 0.0
 var _world := Vector2.ONE
 var _dragging := false
+var _keys := PackedInt64Array()       # Zustand je Feld im Bild, siehe WorldView.tile_key
+var _units := ShapeBatch.new(4)
+var _units_layer: Control             # Einheiten und Gebäude, 10-mal pro Sekunde neu gezeichnet
+var _units_t := 0.0
 
 
 func setup(g: GameState, v: WorldView, r: CameraRig, inp: InputController, player_id: int, max_w: float) -> void:
@@ -33,7 +37,14 @@ func setup(g: GameState, v: WorldView, r: CameraRig, inp: InputController, playe
 	_img = Image.create(grid.w * 2 + 1, grid.h * 2, false, Image.FORMAT_RGBA8)
 	_tex = ImageTexture.create_from_image(_img)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	_keys.resize(grid.n)
+	_keys.fill(-2)
 	_rebuild_image()
+	_units_layer = Control.new()
+	_units_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_units_layer.show_behind_parent = true
+	_units_layer.draw.connect(_draw_units)
+	add_child(_units_layer)
 
 
 func _process(delta: float) -> void:
@@ -43,13 +54,21 @@ func _process(delta: float) -> void:
 	if _t >= 0.3:
 		_t = 0.0
 		_rebuild_image()
+	_units_t += delta
+	if _units_t >= 0.1:
+		_units_t = 0.0
+		_units_layer.queue_redraw()
 	queue_redraw()
 
 
 func _rebuild_image() -> void:
 	var grid := game.grid
-	_img.fill(Color(0, 0, 0))
+	var changed := false
 	for i in grid.n:
+		if _keys[i] == view.tile_key[i]:
+			continue
+		_keys[i] = view.tile_key[i]
+		changed = true
 		var col := i % grid.w
 		var row := grid.cr[i]
 		var f: float = view.fog[i]
@@ -65,7 +84,8 @@ func _rebuild_image() -> void:
 		_img.set_pixel(x + 1, y, c)
 		_img.set_pixel(x, y + 1, c)
 		_img.set_pixel(x + 1, y + 1, c)
-	_tex.update(_img)
+	if changed:
+		_tex.update(_img)
 
 
 func _to_map(wp: Vector3) -> Vector2:
@@ -76,24 +96,39 @@ func _to_world(mp: Vector2) -> Vector3:
 	return Vector3(mp.x / size.x * _world.x - Defs.HEX_W * 0.5, 0.0, mp.y / size.y * _world.y - Defs.ROW_H * 0.5)
 
 
+func _draw_units() -> void:
+	if game == null:
+		return
+	_units_layer.draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0))
+	_units_layer.draw_texture_rect(_tex, Rect2(Vector2.ZERO, size), false)
+	var light: Array = []
+	for p in game.players:
+		light.append(p.color.lightened(0.2))
+	_units.begin(game.ents.size())
+	var any_sel := not view.selected.is_empty()
+	var blds: Array = []
+	for e in game.ents.values():
+		if e.kind == "building":
+			if game.is_visible_to(e, pid):
+				blds.append(e)
+			continue
+		var v: WorldView.UnitVis = view.units.get(e.id)
+		if v == null or not v.seen:
+			continue
+		var c: Color = light[e.owner_id]
+		if any_sel and view.selected.has(e.id):
+			c = Color(0.4, 1, 0.4).lightened(0.2)
+		_units.add(_to_map(e.pos), Vector2(3, 3) if e.infantry else Vector2(4.4, 4.4), c)
+	_units.draw(_units_layer)
+	for e in blds:
+		var r := Rect2(_to_map(e.pos) - Vector2(3, 3), Vector2(6, 6))
+		_units_layer.draw_rect(r, game.players[e.owner_id].color.lightened(0.3))
+		_units_layer.draw_rect(r, Color.BLACK, false, 1.0)
+
+
 func _draw() -> void:
 	if game == null:
 		return
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0))
-	draw_texture_rect(_tex, Rect2(Vector2.ZERO, size), false)
-	for e in game.ents.values():
-		if not game.is_visible_to(e, pid):
-			continue
-		var p := _to_map(e.pos)
-		var c: Color = game.players[e.owner_id].color
-		if e.kind == "building":
-			draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), c.lightened(0.3))
-			draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), Color.BLACK, false, 1.0)
-		else:
-			var s := 1.5 if e.is_infantry() else 2.2
-			if view.selected.has(e.id):
-				c = Color(0.4, 1, 0.4)
-			draw_rect(Rect2(p - Vector2(s, s), Vector2(s * 2, s * 2)), c.lightened(0.2))
 	# Kamerausschnitt: Bildschirmecken auf den Boden projizieren
 	var vs := get_viewport().get_visible_rect().size
 	var pts := PackedVector2Array()

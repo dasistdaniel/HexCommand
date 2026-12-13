@@ -14,6 +14,8 @@ var pid := 0
 var root: Control
 var menu: Control
 var overlay: Control
+var _bars := ShapeBatch.new(4)      # Lebensbalken
+var _dots := ShapeBatch.new(16)     # Punkte für den Auto-Modus
 var credits_label: Label
 var income_label: Label
 var pause_label: Label
@@ -746,29 +748,37 @@ func _draw_overlay() -> void:
 	if game == null or input == null:
 		return
 	var cam := input.rig.cam
+	var view := input.view
+	_bars.begin(game.ents.size() * 2)
+	_dots.begin(game.ents.size() * 2)
 	for e in game.ents.values():
-		if not game.is_visible_to(e, pid):
+		if e.kind == "unit":
+			var v: WorldView.UnitVis = view.units.get(e.id)
+			if v == null or not v.shown:
+				continue
+		elif not game.is_visible_to(e, pid):
 			continue
-		var sel := input.view.selected.has(e.id)
+		var sel := view.selected.has(e.id)
 		var auto_dot: bool = e.kind == "unit" and e.owner_id == pid and e.auto_mode > 0
 		if not sel and e.hp >= e.max_hp and not auto_dot:
 			continue
-		var nd: Node3D = input.view.nodes.get(e.id)
-		var wp: Vector3 = e.pos if nd == null else nd.global_position
+		var wp := view.world_pos(e)
 		wp.y += 1.2 if e.kind == "building" else (0.35 if e.is_infantry() else 0.5)
 		if cam.is_position_behind(wp):
 			continue
 		var sp := cam.unproject_position(wp)
 		if auto_dot:
-			overlay.draw_circle(sp + Vector2(0, -6), 3.5, Color.BLACK)
-			overlay.draw_circle(sp + Vector2(0, -6), 2.5, AUTO_COLORS[e.auto_mode])
+			_dots.add(sp + Vector2(0, -6), Vector2(7, 7), Color.BLACK)
+			_dots.add(sp + Vector2(0, -6), Vector2(5, 5), AUTO_COLORS[e.auto_mode])
 			if not sel and e.hp >= e.max_hp:
 				continue
 		var wdt := 44.0 if e.kind == "building" else (16.0 if e.is_infantry() else 28.0)
 		var r := clampf(e.hp / e.max_hp, 0.0, 1.0)
 		var col := Color(0.2, 0.9, 0.2) if r > 0.6 else (Color(0.95, 0.8, 0.2) if r > 0.3 else Color(0.95, 0.25, 0.2))
-		overlay.draw_rect(Rect2(sp.x - wdt / 2.0 - 1, sp.y - 1, wdt + 2, 5), Color(0, 0, 0, 0.75))
-		overlay.draw_rect(Rect2(sp.x - wdt / 2.0, sp.y, wdt * r, 3), col)
+		_bars.add(Vector2(sp.x, sp.y + 1.5), Vector2(wdt + 2, 5), Color(0, 0, 0, 0.75))
+		_bars.add(Vector2(sp.x - wdt * (1.0 - r) / 2.0, sp.y + 1.5), Vector2(wdt * r, 3), col)
+	_dots.draw(overlay)
+	_bars.draw(overlay)
 	if input.dragging:
 		var mp := overlay.get_local_mouse_position()
 		var rect := Rect2(input.drag_start, Vector2.ZERO).expand(mp)

@@ -47,9 +47,3 @@ func _init(pid: int, player_name: String, col: Color, fac: int, ai: bool, tile_c
 
 func clear_visible() -> void:
 	visible.fill(0)
-
-
-func reveal(i: int, level: int) -> void:
-	if visible[i] < level:
-		visible[i] = level
-	explored[i] = 1

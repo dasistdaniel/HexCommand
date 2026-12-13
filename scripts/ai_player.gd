@@ -3,11 +3,16 @@ extends RefCounted
 ## Einfache KI: baut die Basis aus, produziert Einheiten, erobert Felder in Gruppen
 ## und verteidigt die Basis. Sie nutzt dieselben Befehle wie ein menschlicher Spieler.
 
+const GROUPS_PER_STEP := 2      # so viele Trupps bekommen je Simulationsschritt ein Ziel
+
 var game: GameState
 var pid: int
 var rng := RandomNumberGenerator.new()
 var _t := 0.0
 var _def_t := 0.0
+var _step := 0                # nächster Teil der Planung: 0 Bauen, 1 Produktion, 2 Armee
+var _idle: Array = []         # untätige Einheiten, die noch ein Ziel brauchen
+var _resources := PackedInt32Array()
 var claims: Dictionary = {}   # Zielfeld -> Ablaufzeit
 var ban: Array = []           # Einheiten, die diese KI nicht baut (nur für tools/balance.gd)
 
@@ -17,20 +22,32 @@ func _init(g: GameState, player_id: int) -> void:
 	pid = player_id
 	rng.randomize()
 	_t = 1.0 + player_id * 0.3
+	for i in g.grid.n:
+		if g.grid.resource[i] == 1:
+			_resources.append(i)
 
 
+## Geplant wird einmal pro Sekunde, aber auf mehrere Simulationsschritte verteilt:
+## alles auf einmal würde bei vielen Einheiten ein sichtbares Ruckeln verursachen.
 func update(dt: float) -> void:
 	_t -= dt
 	_def_t -= dt
-	if _t > 0.0:
-		return
-	_t = 1.0
 	var p: PlayerState = game.players[pid]
 	if not p.alive:
 		return
-	_build(p)
-	_produce(p)
-	_army(p)
+	for k in GROUPS_PER_STEP:
+		if _idle.is_empty():
+			break
+		_send_group()
+	if _t > 0.0:
+		return
+	match _step:
+		0: _build(p)
+		1: _produce(p)
+		2: _army()
+	_step = (_step + 1) % 3
+	if _step == 0:
+		_t += 1.0
 
 
 func _cmd(c: Dictionary) -> void:
@@ -173,7 +190,8 @@ func _produce(p: PlayerState) -> void:
 
 # ---------------------------------------------------------------- Armee
 
-func _army(p: PlayerState) -> void:
+func _army() -> void:
+	_idle.clear()
 	var g := game.grid
 	var mine: Array = []
 	var enemies: Array = []
@@ -212,62 +230,101 @@ func _army(p: PlayerState) -> void:
 	for k in claims.keys():
 		if claims[k] < game.time or (game.allied(g.tile_owner[k], pid) and g.control[k] >= 100.0):
 			claims.erase(k)
-	var idle: Array = []
 	for u in mine:
-		if not u.order.is_empty() or u.next_hex >= 0 or not u.path.is_empty():
-			continue
-		if u.is_air():
-			# Flieger erobern nicht: sie jagen die nächste Einheit ohne Luftabwehr, sonst die Basis
-			var prey := -1
-			var prey_s := INF
-			for en in enemies:
-				var s := float(g.dist(u.hex, en.hex)) + (8.0 if en.def.get("aa", false) else 0.0)
-				if s < prey_s:
-					prey_s = s
-					prey = en.hex
-			if prey < 0:
-				prey = _enemy_base()
-			if prey >= 0 and g.dist(u.hex, prey) > 1:
-				_cmd({"type": "move", "units": [u.id], "hex": prey, "amove": true})
-			continue
-		if not game.allied(g.tile_owner[u.hex], pid) or g.control[u.hex] < 100.0:
-			continue
-		idle.append(u)
-	while not idle.is_empty():
-		var lead: Entity = idle.pop_back()
-		var group: Array = [lead]
-		for k in range(idle.size() - 1, -1, -1):
-			if group.size() >= 6:
-				break
-			if g.dist(idle[k].hex, lead.hex) <= 3:
-				group.append(idle[k])
-				idle.remove_at(k)
-		var tgt := _capture_target(lead.hex)
-		if tgt < 0:
-			continue
-		claims[tgt] = game.time + 30.0
-		var ids: Array = []
-		for u in group:
+		if _is_idle(u):
+			_idle.append(u)
+
+
+## Ohne Befehl und, bei Bodeneinheiten, auf gesichertem eigenen Feld
+func _is_idle(u: Entity) -> bool:
+	if u.dead or not u.order.is_empty() or u.next_hex >= 0 or not u.path.is_empty():
+		return false
+	var g := game.grid
+	return u.is_air() or (game.allied(g.tile_owner[u.hex], pid) and g.control[u.hex] >= 100.0)
+
+
+## Nächsten untätigen Trupp (bis 6 Einheiten nahe beieinander) oder Flieger losschicken
+func _send_group() -> void:
+	var g := game.grid
+	var lead: Entity = _idle.pop_back()
+	if not _is_idle(lead):   # seit der Planung gefallen oder schon beschäftigt
+		return
+	if lead.is_air():
+		_send_air(lead)
+		return
+	var ids: Array = [lead.id]
+	for k in range(_idle.size() - 1, -1, -1):
+		if ids.size() >= 6:
+			break
+		var u: Entity = _idle[k]
+		if not u.is_air() and g.dist(u.hex, lead.hex) <= 3 and _is_idle(u):
 			ids.append(u.id)
-		_cmd({"type": "move", "units": ids, "hex": tgt, "amove": true})
+			_idle.remove_at(k)
+	var tgt := _capture_target(lead.hex)
+	if tgt < 0:
+		return
+	claims[tgt] = game.time + 30.0
+	_cmd({"type": "move", "units": ids, "hex": tgt, "amove": true})
 
 
+## Flieger erobern nicht: sie jagen die nächste Einheit ohne Luftabwehr, sonst die Basis
+func _send_air(u: Entity) -> void:
+	var g := game.grid
+	var prey := -1
+	var prey_s := INF
+	for en in game.ents.values():
+		if en.kind != "unit" or game.allied(en.owner_id, pid):
+			continue
+		var s := float(g.dist(u.hex, en.hex)) + (8.0 if en.def.get("aa", false) else 0.0)
+		if s < prey_s:
+			prey_s = s
+			prey = en.hex
+	if prey < 0:
+		prey = _enemy_base()
+	if prey >= 0 and g.dist(u.hex, prey) > 1:
+		_cmd({"type": "move", "units": [u.id], "hex": prey, "amove": true})
+
+
+## Bestes Feld zum Erobern: nah, gern Rohstoffe, lieber gegnerisch als neutral.
+## Rohstofffelder werden alle geprüft, die übrigen ringweise von innen nach außen, bis kein
+## weiter entferntes mehr gewinnen kann (der Bonus für gegnerische Felder ist 1,5).
 func _capture_target(from: int) -> int:
 	var g := game.grid
 	var best := -1
 	var best_s := INF
-	for i in g.n:
-		if not g.walkable(i) or claims.has(i):
-			continue
-		var own := g.tile_owner[i]
-		if own >= 0 and game.allied(own, pid) and g.control[i] >= 100.0:
-			continue
-		var s := float(g.dist(from, i)) + rng.randf() * 1.5
-		if g.resource[i] == 1:
-			s -= 6.0
-		if own >= 0 and not game.allied(own, pid):
-			s -= 1.5
+	for i in _resources:
+		var s := _capture_score(from, i)
 		if s < best_s:
 			best_s = s
 			best = i
+	var d := 0
+	while d - 1.5 < best_s:
+		var tiles := g.ring(from, d)
+		if tiles.is_empty():
+			break
+		for i in tiles:
+			if g.tile_owner[i] == pid and g.control[i] >= 100.0:
+				continue   # schnelle Vorprüfung, im eigenen Gebiet der Normalfall
+			if g.resource[i] == 1:
+				continue
+			var s := _capture_score(from, i)
+			if s < best_s:
+				best_s = s
+				best = i
+		d += 1
 	return best
+
+
+## Kleiner ist besser, INF = kein Ziel
+func _capture_score(from: int, i: int) -> float:
+	var g := game.grid
+	var own := g.tile_owner[i]
+	var friendly := own >= 0 and game.allied(own, pid)
+	if (friendly and g.control[i] >= 100.0) or claims.has(i) or not g.walkable(i):
+		return INF
+	var s := float(g.dist(from, i)) + rng.randf() * 1.5
+	if g.resource[i] == 1:
+		s -= 6.0
+	if own >= 0 and not friendly:
+		s -= 1.5
+	return s
