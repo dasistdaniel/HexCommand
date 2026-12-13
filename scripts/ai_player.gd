@@ -194,27 +194,13 @@ func _army() -> void:
 	_idle.clear()
 	var g := game.grid
 	var mine: Array = []
-	var enemies: Array = []
-	for e in game.ents.values():
-		if e.kind != "unit":
-			continue
-		if e.owner_id == pid:
-			if float(e.def["dmg"]) > 0.0:
-				mine.append(e)
-		elif not game.allied(e.owner_id, pid):
-			enemies.append(e)
+	for e: Entity in game.ents.values():
+		if e.owner_id == pid and e.armed and not e.is_bld:
+			mine.append(e)
 
 	# Verteidigung: Gegner nahe der eigenen Gebäude
 	if _def_t <= 0.0:
-		var threat := -1
-		var blds := _my_buildings()
-		for en in enemies:
-			for b in blds:
-				if g.dist(en.hex, b.hex) <= 5:
-					threat = en.hex
-					break
-			if threat >= 0:
-				break
+		var threat := _threat()
 		if threat >= 0:
 			_def_t = 6.0
 			var near: Array = mine.filter(func(u): return g.dist(u.hex, threat) <= 12)
@@ -233,6 +219,20 @@ func _army() -> void:
 	for u in mine:
 		if _is_idle(u):
 			_idle.append(u)
+
+
+## Feld des Gegners, der am längsten lebt und nahe an einem eigenen Gebäude steht, -1 = keiner
+func _threat() -> int:
+	var others := ~(1 << game.teams[pid])
+	var first: Entity = null
+	for b: Entity in _my_buildings():
+		for j in game.grid.in_radius(b.hex, 5):
+			if game.hex_teams[j] & others == 0:
+				continue
+			for e: Entity in game.hex_units.get(j, []):
+				if not e.dead and not game.allied(e.owner_id, pid) and (first == null or e.id < first.id):
+					first = e
+	return first.hex if first != null else -1
 
 
 ## Ohne Befehl und, bei Bodeneinheiten, auf gesichertem eigenen Feld
@@ -272,10 +272,12 @@ func _send_air(u: Entity) -> void:
 	var g := game.grid
 	var prey := -1
 	var prey_s := INF
-	for en in game.ents.values():
-		if en.kind != "unit" or game.allied(en.owner_id, pid):
+	var teams := game.teams
+	var team := teams[pid]
+	for en: Entity in game.ents.values():
+		if en.is_bld or teams[en.owner_id] == team:
 			continue
-		var s := float(g.dist(u.hex, en.hex)) + (8.0 if en.def.get("aa", false) else 0.0)
+		var s := float(g.dist(u.hex, en.hex)) + (8.0 if en.aa else 0.0)
 		if s < prey_s:
 			prey_s = s
 			prey = en.hex
@@ -293,21 +295,35 @@ func _capture_target(from: int) -> int:
 	var best := -1
 	var best_s := INF
 	for i in _resources:
+		if g.tile_owner[i] == pid and g.control[i] >= 100.0:
+			continue
 		var s := _capture_score(from, i)
 		if s < best_s:
 			best_s = s
 			best = i
 	var d := 0
+	var tile_owner := g.tile_owner
+	var control := g.control
+	var resource := g.resource
+	var teams := game.teams
+	var team := teams[pid]
 	while d - 1.5 < best_s:
 		var tiles := g.ring(from, d)
 		if tiles.is_empty():
 			break
 		for i in tiles:
-			if g.tile_owner[i] == pid and g.control[i] >= 100.0:
+			if tile_owner[i] == pid and control[i] >= 100.0:
 				continue   # schnelle Vorprüfung, im eigenen Gebiet der Normalfall
-			if g.resource[i] == 1:
+			if resource[i] == 1 or claims.has(i):
 				continue
-			var s := _capture_score(from, i)
+			# wie _capture_score(), hier ausgeschrieben, weil es für sehr viele Felder läuft
+			var own := tile_owner[i]
+			var friendly := own >= 0 and teams[own] == team
+			if (friendly and control[i] >= 100.0) or not g.walkable(i):
+				continue
+			var s := d + rng.randf() * 1.5
+			if own >= 0 and not friendly:
+				s -= 1.5
 			if s < best_s:
 				best_s = s
 				best = i

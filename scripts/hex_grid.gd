@@ -26,8 +26,15 @@ var astar := AStar2D.new()
 var _tops := PackedFloat32Array()     # Höhen und Tempo je Feld, fest sobald die Karte steht
 var _speeds := PackedFloat32Array()
 const CACHE_RADIUS := 12
+const RING_CACHE := 20
+const BLOCK := 4                      # Kantenlänge der groben Blöcke, siehe near_blocks()
 var _radius_cache: Array = []         # Radius -> Feld -> Felder im Umkreis
 var _ring_cache: Array = []           # Abstand -> Feld -> Felder mit genau diesem Abstand
+var _near_cache: Array = []           # wie _radius_cache, aber von innen nach außen sortiert
+var _block_cache: Array = []          # Radius -> Feld -> Blöcke, die der Umkreis berührt
+var _wide_cache: Dictionary = {}       # große Umkreise: nur die zuletzt gebrauchten
+var block := PackedInt32Array()       # Feld -> Block
+var block_n := 0
 
 
 func _init(width: int, hgt: int) -> void:
@@ -55,11 +62,18 @@ func _init(width: int, hgt: int) -> void:
 	building.fill(0)
 	occ.fill(0)
 	nbs.resize(n)
+	var empty: Array = []
+	empty.resize(n)
 	for k in CACHE_RADIUS + 1:
-		var a: Array = []
-		a.resize(n)
-		_radius_cache.append(a)
-		_ring_cache.append(a.duplicate())
+		_radius_cache.append(empty.duplicate())
+		_near_cache.append(empty.duplicate())
+		_block_cache.append(empty.duplicate())
+	for k in RING_CACHE + 1:
+		_ring_cache.append(empty.duplicate())
+	var block_w := (w + BLOCK - 1) / BLOCK
+	block_n = block_w * ((h + BLOCK - 1) / BLOCK)
+	for i in n:
+		block.append((i / w) / BLOCK * block_w + (i % w) / BLOCK)
 	for row in h:
 		for col in w:
 			var i := row * w + col
@@ -149,7 +163,7 @@ func _calc_speed_factor(i: int) -> float:
 
 ## Felder mit genau diesem Abstand (leer, sobald der Ring ganz außerhalb der Karte liegt)
 func ring(i: int, radius: int) -> PackedInt32Array:
-	if radius > CACHE_RADIUS:
+	if radius > RING_CACHE:
 		return _calc_ring(i, radius)
 	var c: Array = _ring_cache[radius]
 	if c[i] == null:
@@ -176,7 +190,12 @@ func _calc_ring(i: int, radius: int) -> PackedInt32Array:
 
 func in_radius(i: int, radius: int) -> PackedInt32Array:
 	if radius > CACHE_RADIUS or radius < 0:
-		return _calc_in_radius(i, radius)
+		var key := radius * n + i
+		if not _wide_cache.has(key):
+			if _wide_cache.size() >= 200:
+				_wide_cache.clear()
+			_wide_cache[key] = _calc_in_radius(i, radius)
+		return _wide_cache[key]
 	var c: Array = _radius_cache[radius]
 	if c[i] == null:
 		c[i] = _calc_in_radius(i, radius)
@@ -195,6 +214,46 @@ func _calc_in_radius(i: int, radius: int) -> PackedInt32Array:
 			if j >= 0:
 				out.append(j)
 	return out
+
+
+## Felder im Umkreis, nach Abstand sortiert (bei gleichem Abstand wie in_radius)
+func near(i: int, radius: int) -> PackedInt32Array:
+	if radius > CACHE_RADIUS:
+		return _calc_near(i, radius)
+	var c: Array = _near_cache[radius]
+	if c[i] == null:
+		c[i] = _calc_near(i, radius)
+	return c[i]
+
+
+func _calc_near(i: int, radius: int) -> PackedInt32Array:
+	var by_dist: Array = []
+	for k in radius + 1:
+		by_dist.append(PackedInt32Array())
+	for j in in_radius(i, radius):
+		by_dist[dist(i, j)].append(j)
+	var out := PackedInt32Array()
+	for l in by_dist:
+		out.append_array(l)
+	return out
+
+
+## Grobe Blöcke, die der Umkreis berührt: damit lässt sich schnell ausschließen, dass dort
+## jemand steht
+func near_blocks(i: int, radius: int) -> PackedInt32Array:
+	if radius > CACHE_RADIUS:
+		return _calc_near_blocks(i, radius)
+	var c: Array = _block_cache[radius]
+	if c[i] == null:
+		c[i] = _calc_near_blocks(i, radius)
+	return c[i]
+
+
+func _calc_near_blocks(i: int, radius: int) -> PackedInt32Array:
+	var seen := {}
+	for j in in_radius(i, radius):
+		seen[block[j]] = true
+	return PackedInt32Array(seen.keys())
 
 
 func setup_astar() -> void:

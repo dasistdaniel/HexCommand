@@ -14,8 +14,10 @@ var ents: Dictionary = {}
 var next_id := 1
 var commands: Array = []
 var events: Array = []          # für die Grafik: Schüsse, Explosionen
-var hex_units: Dictionary = {}  # Feld -> Array von Einheiten-IDs
+var teams := PackedInt32Array()  # Spieler -> Team (wie players[i].team, schneller zu lesen)
+var hex_units: Dictionary = {}  # Feld -> Array der Einheiten dort (Stand: Beginn des Schritts)
 var hex_teams := PackedInt64Array()   # Feld -> Teams, die dort etwas stehen haben (ein Bit je Team)
+var block_teams := PackedInt64Array() # dasselbe je Block (HexGrid.block)
 var ais: Array = []
 var win_percent := 60.0
 var walkable_total := 1
@@ -78,6 +80,7 @@ func setup(cfg: Dictionary) -> void:
 			p.income_mult = [0.75, 1.0, 1.3][diff]
 			p.speed_mult = [0.8, 1.0, 1.25][diff]
 		players.append(p)
+		teams.append(p.team)
 	if remote:
 		running = true
 		return
@@ -179,10 +182,10 @@ func _step_work(dt: float, part: float) -> bool:
 		_work_i += 1
 		if e.dead:
 			continue
-		if e.kind == "unit":
-			_update_unit(e, dt)
-		else:
+		if e.is_bld:
 			_update_building(e, dt)
+		else:
+			_update_unit(e, dt)
 	return _ai_i >= ai_n and _work_i >= _work.size()
 
 
@@ -241,7 +244,7 @@ func allied(a: int, b: int) -> bool:
 		return true
 	if a < 0 or b < 0:
 		return false
-	return players[a].team == players[b].team
+	return teams[a] == teams[b]
 
 
 func is_visible_to(e: Entity, pid: int) -> bool:
@@ -548,16 +551,19 @@ func _auto_target(pid: int, from: int, anchor: int, level: int) -> int:
 	var radius: int = [0, 3, 6, 10][level]
 	var claims: Dictionary = _auto_claims.get(pid, {})
 	var passes := 1 if level == 1 else 3
+	var team := teams[pid]
+	var tile_owner := grid.tile_owner
+	var control := grid.control
 	for pass_i in passes:
 		var r := radius * (pass_i + 1)
 		var best := -1
 		var best_s := INF
 		for i in grid.in_radius(anchor, r):
+			var own := tile_owner[i]
+			var friendly := own >= 0 and teams[own] == team
+			if friendly and control[i] >= 100.0:
+				continue   # der häufigste Fall zuerst
 			if not grid.walkable(i) or claims.has(i):
-				continue
-			var own := grid.tile_owner[i]
-			var friendly := own >= 0 and allied(own, pid)
-			if friendly and grid.control[i] >= 100.0:
 				continue
 			if level == 1 and own >= 0 and not friendly:
 				continue
@@ -577,9 +583,8 @@ func _auto_target(pid: int, from: int, anchor: int, level: int) -> int:
 
 
 func _enemy_on(hx: int, pid: int) -> bool:
-	for id in hex_units.get(hx, []):
-		var e: Entity = ents.get(id)
-		if e != null and not allied(e.owner_id, pid) and is_visible_to(e, pid):
+	for e: Entity in hex_units.get(hx, []):
+		if not e.dead and not allied(e.owner_id, pid) and is_visible_to(e, pid):
 			return true
 	return false
 
@@ -659,8 +664,8 @@ func _cmd_place(p: PlayerState, item: String, hx: int) -> void:
 func _update_counts() -> void:
 	for p in players:
 		p.counts = {}
-	for e in ents.values():
-		if e.kind == "building":
+	for e: Entity in ents.values():
+		if e.is_bld:
 			var c: Dictionary = players[e.owner_id].counts
 			c[e.type] = c.get(e.type, 0) + 1
 
@@ -767,34 +772,39 @@ func _rebuild_hex_units() -> void:
 	hex_units.clear()
 	if hex_teams.size() != grid.n:
 		hex_teams.resize(grid.n)
+		block_teams.resize(grid.block_n)
 	hex_teams.fill(0)
+	block_teams.fill(0)
 	var bits := PackedInt64Array()
-	for p in players:
-		bits.append(1 << p.team)
-	for e in ents.values():
-		var hx: int = e.hex
-		hex_teams[hx] |= bits[e.owner_id]
-		if e.kind != "unit":
+	for tm in teams:
+		bits.append(1 << tm)
+	var block := grid.block
+	for e: Entity in ents.values():
+		var hx := e.hex
+		var bit := bits[e.owner_id]
+		hex_teams[hx] |= bit
+		block_teams[block[hx]] |= bit
+		if e.is_bld:
 			continue
 		var l = hex_units.get(hx)
 		if l == null:
-			hex_units[hx] = [e.id]
+			hex_units[hx] = [e]
 		else:
-			l.append(e.id)
+			l.append(e)
 
 
 func _update_unit(u: Entity, dt: float) -> void:
 	if u.cooldown > 0.0:
 		u.cooldown -= dt
-	var ot: String = "" if u.order.is_empty() else u.order.get("type", "")
+	var cmd := u.cmd
 	var hold := false
 
-	if ot == "attack":
+	if cmd == Entity.CMD_ATTACK:
 		var t: Entity = ents.get(u.order["target"])
 		if t == null or t.dead:
 			u.order = {}
 			u.path.clear()
-			ot = ""
+			cmd = Entity.CMD_NONE
 		elif _in_range(u, t):
 			hold = true
 			_fire(u, t)
@@ -804,26 +814,25 @@ func _update_unit(u: Entity, dt: float) -> void:
 				u.repath_t = 1.0
 				_move_to(u, t.hex)
 
-	if u.armed and ot != "attack":
+	if u.armed and cmd != Entity.CMD_ATTACK:
 		if u.target_id == 0 and u.scan_t > dt:
 			u.scan_t -= dt   # kein Ziel, nächste Suche noch nicht dran
 		else:
 			var t := _current_target(u, dt)
 			if t != null:
 				_fire(u, t)
-				if ot == "" or ot == "amove":
-					hold = true
+				hold = cmd == Entity.CMD_NONE or cmd == Entity.CMD_AMOVE
 
-	if ot == "deploy" and u.next_hex < 0 and u.path.is_empty():
+	if cmd == Entity.CMD_DEPLOY and u.next_hex < 0 and u.path.is_empty():
 		_deploy(u)
 		return
 
 	if u.air:
 		_advance_air(u, dt, not hold)
-	else:
+	elif not u.at_rest or not (hold or u.path.is_empty()):
 		_advance(u, dt, not hold)
 
-	if ot != "" and u.next_hex < 0 and (ot == "move" or ot == "amove") and u.path.is_empty():
+	if (cmd == Entity.CMD_MOVE or cmd == Entity.CMD_AMOVE) and u.next_hex < 0 and u.path.is_empty():
 		u.order = {}
 
 
@@ -861,6 +870,8 @@ func _advance(u: Entity, dt: float, allow_step: bool) -> void:
 		if grid.occ[nh] + slots <= Defs.HEX_CAPACITY:
 			grid.occ[nh] += slots
 			u.next_hex = nh
+			u.to_pos = grid.center(nh)
+			u.to_speed = u.speed * Defs.HEX_W * grid.speed_factor(nh)
 			u.path.pop_front()
 			u.wait_t = 0.0
 			u.settled = false
@@ -878,54 +889,54 @@ func _advance(u: Entity, dt: float, allow_step: bool) -> void:
 				else:
 					u.path = grid.find_path(u.hex, u.goal, nh)
 
-	var speed := u.speed * Defs.HEX_W
+	var pos := u.pos
+	var tp := u.to_pos
 	if u.next_hex >= 0:
-		var tp := grid.center(u.next_hex)
-		speed *= grid.speed_factor(u.next_hex)
-		var to := Vector3(tp.x - u.pos.x, 0.0, tp.z - u.pos.z)
+		var to := Vector3(tp.x - pos.x, 0.0, tp.z - pos.z)
 		var d := to.length()
-		var st := speed * dt
+		var st := u.to_speed * dt
 		if d <= st:
 			u.pos = tp
 			grid.occ[u.hex] -= slots
 			u.hex = u.next_hex
 			u.next_hex = -1
 		else:
-			u.pos += to / d * st
+			pos += to / d * st
 			u.facing = atan2(to.x, to.z)
 			# Höhe des Felds, über dem die Einheit gerade ist (das nähere der beiden)
-			var dx := u.pos.x - grid.px[u.hex]
-			var dz := u.pos.z - grid.pz[u.hex]
-			var on := u.hex if dx * dx + dz * dz < to.x * to.x + to.z * to.z else u.next_hex
-			u.pos.y = lerpf(u.pos.y, grid.top_y(on), 0.3)
+			var hx := u.hex
+			var dx := pos.x - grid.px[hx]
+			var dz := pos.z - grid.pz[hx]
+			pos.y = lerpf(pos.y, grid.top_y(hx) if dx * dx + dz * dz < to.x * to.x + to.z * to.z else tp.y, 0.3)
+			u.pos = pos
 	else:
 		if not u.settled:
 			u.slot = _pick_slot(u)
 			u.settled = true
-		var c := grid.center(u.hex)
-		var tp2 := Vector3(c.x + u.slot.x, c.y, c.z + u.slot.y)
-		var to2 := Vector3(tp2.x - u.pos.x, 0.0, tp2.z - u.pos.z)
+			var c := grid.center(u.hex)
+			tp = Vector3(c.x + u.slot.x, c.y, c.z + u.slot.y)
+			u.to_pos = tp
+			u.to_speed = u.speed * Defs.HEX_W * 0.6
+		var to2 := Vector3(tp.x - pos.x, 0.0, tp.z - pos.z)
 		var d2 := to2.length()
 		if d2 > 0.01:
-			var st2 := speed * 0.6 * dt
+			var st2 := u.to_speed * dt
 			if d2 <= st2:
-				u.pos = tp2
+				pos = tp
 			else:
-				u.pos += to2 / d2 * st2
+				pos += to2 / d2 * st2
 				u.facing = atan2(to2.x, to2.z)
-		u.pos.y = lerpf(u.pos.y, c.y, 0.3)
-		if d2 <= 0.01 and absf(u.pos.y - c.y) < 0.001:
+		pos.y = lerpf(pos.y, tp.y, 0.3)
+		u.pos = pos
+		if d2 <= 0.01 and absf(pos.y - tp.y) < 0.001:
 			u.at_rest = true
 
 
 func _pick_slot(u: Entity) -> Vector2:
 	var others: Array = []
 	var ids: Array = hex_units.get(u.hex, [])
-	for id in ids:
-		if id == u.id:
-			continue
-		var o: Entity = ents.get(id)
-		if o != null and o.settled and o.hex == u.hex and o.next_hex < 0:
+	for o: Entity in ids:
+		if o != u and not o.dead and o.settled and o.hex == u.hex and o.next_hex < 0:
 			others.append(o.slot)
 	var cands: Array = _inf_slots if u.is_infantry() else _veh_slots
 	var best: Vector2 = cands[0]
@@ -981,42 +992,60 @@ func _can_hit(src: Entity, t: Entity) -> bool:
 
 
 func _current_target(src: Entity, dt: float) -> Entity:
-	var cur: Entity = null
-	if src.target_id != 0:
-		cur = ents.get(src.target_id)
-		if cur == null or cur.dead or not _in_range(src, cur) or not is_visible_to(cur, src.owner_id):
-			cur = null
-			src.target_id = 0
 	src.scan_t -= dt
-	if cur == null and src.scan_t <= 0.0:
-		src.scan_t = 0.3
-		cur = _find_target(src)
-		src.target_id = cur.id if cur != null else 0
-	return cur
+	if src.target_id != 0:
+		var cur: Entity = ents.get(src.target_id)
+		if cur != null and not cur.dead:
+			var ok := src.held_from == src.hex and src.held_at == cur.hex and src.held_id == cur.id
+			if not ok and _in_range(src, cur):
+				ok = true
+				src.held_id = cur.id
+				src.held_from = src.hex
+				src.held_at = cur.hex
+			# KIs sehen alles
+			if ok and (players[src.owner_id].is_ai or is_visible_to(cur, src.owner_id)):
+				return cur
+		src.target_id = 0
+	if src.scan_t > 0.0:
+		return null
+	src.scan_t = 0.3
+	var found := _find_target(src)
+	if found != null:
+		src.target_id = found.id
+	return found
 
 
+## Nächster Gegner, bei gleichem Abstand der schwächste; Gebäude zählen wie 2 Felder weiter weg
 func _find_target(src: Entity) -> Entity:
 	var r := src.reach + 1
-	var others := ~(1 << int(players[src.owner_id].team))
+	var team := teams[src.owner_id]
+	var others := ~(1 << team)
+	var here := src.hex
+	var any := 0
+	for k in grid.near_blocks(here, r):
+		any |= block_teams[k]
+	if any & others == 0:
+		return null
 	var best: Entity = null
 	var best_s := INF
-	for j in grid.in_radius(src.hex, r):
+	for j in grid.near(here, r):
 		if hex_teams[j] & others == 0:
 			continue   # niemand oder nur eigene Leute
-		var ids: Array = hex_units.get(j, [])
-		for id in ids:
-			var t: Entity = ents.get(id)
-			if t == null or t.dead or allied(t.owner_id, src.owner_id):
+		var d := grid.dist(here, j)
+		if d >= best_s:
+			break   # weiter draußen kann niemand mehr besser sein
+		for t: Entity in hex_units.get(j, []):
+			if t.dead or teams[t.owner_id] == team:
 				continue
 			if not _in_range(src, t) or not is_visible_to(t, src.owner_id):
 				continue
-			var s := grid.dist(src.hex, j) + t.hp / t.max_hp * 0.5
+			var s := d + t.hp / t.max_hp * 0.5
 			if s < best_s:
 				best_s = s
 				best = t
 		var b := building_at(j)
 		if b != null and not allied(b.owner_id, src.owner_id) and _in_range(src, b):
-			var s2 := grid.dist(src.hex, j) + 2.0
+			var s2 := d + 2.0
 			if s2 < best_s:
 				best_s = s2
 				best = b
@@ -1024,9 +1053,11 @@ func _find_target(src: Entity) -> Entity:
 
 
 func _fire(src: Entity, t: Entity) -> void:
-	src.aim = atan2(t.pos.x - src.pos.x, t.pos.z - src.pos.z)
-	if src.is_infantry() or src.is_air():
-		src.facing = src.aim
+	var to := t.pos - src.pos
+	var aim := atan2(to.x, to.z)
+	src.aim = aim
+	if src.infantry or src.air:
+		src.facing = aim
 	if src.cooldown > 0.0:
 		return
 	src.cooldown = float(src.def["rof"])
@@ -1072,16 +1103,15 @@ func _update_building(b: Entity, dt: float) -> void:
 # ---------------------------------------------------------------- Eroberung
 
 func _update_capture(dt: float) -> void:
-	for hx in hex_units.keys():
+	for hx: int in hex_units:
+		var holder := grid.tile_owner[hx]
+		if holder >= 0 and grid.control[hx] >= 100.0 and hex_teams[hx] == 1 << teams[holder]:
+			continue   # voll im Besitz und niemand sonst da: nichts zu tun
 		if grid.building[hx] != 0 or not grid.terrain_ok(hx):
 			continue
-		var holder := grid.tile_owner[hx]
-		if holder >= 0 and grid.control[hx] >= 100.0 and hex_teams[hx] == 1 << int(players[holder].team):
-			continue   # voll im Besitz und niemand sonst da: nichts zu tun
 		var power := {}
-		for id in hex_units[hx]:
-			var u: Entity = ents.get(id)
-			if u == null or u.dead or u.hex != hx:
+		for u: Entity in hex_units[hx]:
+			if u.dead or u.hex != hx:
 				continue
 			power[u.owner_id] = power.get(u.owner_id, 0.0) + u.power * u.hp / u.max_hp
 		# Verbündete addieren ihre Kraft; das Feld geht an den Stärksten im führenden Team
@@ -1140,17 +1170,22 @@ func _update_capture(dt: float) -> void:
 # ---------------------------------------------------------------- Statistik, Sicht, Sieg
 
 func _update_stats() -> void:
-	for p in players:
-		p.tiles = 0
-		p.res_tiles = 0
+	var tiles := PackedInt32Array()
+	var res_tiles := PackedInt32Array()
+	tiles.resize(players.size())
+	res_tiles.resize(players.size())
+	var tile_owner := grid.tile_owner
 	for i in grid.n:
-		var o := grid.tile_owner[i]
+		var o := tile_owner[i]
 		if o >= 0:
-			players[o].tiles += 1
+			tiles[o] += 1
 			if grid.resource[i] == 1:
-				players[o].res_tiles += 1
+				res_tiles[o] += 1
+	for p in players:
+		p.tiles = tiles[p.id]
+		p.res_tiles = res_tiles[p.id]
 	var has := {}
-	for e in ents.values():
+	for e: Entity in ents.values():
 		has[e.owner_id] = true
 	var alive: Array = []
 	for p in players:
