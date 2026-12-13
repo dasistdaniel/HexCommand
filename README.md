@@ -113,6 +113,7 @@ Im Hauptmenü unter **Benchmark** (oder `godot --path /home/daniel/HexConquer --
 - Eine Stufe hält eine Bildrate, wenn höchstens ein Bild pro Sekunde länger braucht als erlaubt; der Durchschnitt allein würde kurze Hänger verstecken. Eine verfehlte Stufe wird einmal wiederholt.
 - Gemessen wird mit den eigenen Grafikeinstellungen, VSync und Bildraten-Grenze sind währenddessen aus. Die Kamera ist so weit herausgezoomt wie im Spiel möglich.
 - Nach der Messung läuft das Gefecht ohne weitere Verstärkung weiter; das Ergebnis lässt sich mit Esc aus- und wieder einblenden.
+- Die Spiellogik rechnet in einem eigenen Thread. Kommt sie nicht mehr mit (unter 95 % Spieltempo, also Zeitlupe), gilt die Stufe auch bei guter Bildrate als nicht geschafft.
 - Nicht enthalten: Sichtberechnung, Oberfläche und Ton eines menschlichen Spielers. Im echten Spiel liegt die Grenze deshalb etwas niedriger.
 
 ## Aufbau
@@ -123,6 +124,7 @@ Im Hauptmenü unter **Benchmark** (oder `godot --path /home/daniel/HexConquer --
 | `scripts/hex_grid.gd` | Hex-Geometrie, Feldzustand, Wegfindung (AStar2D) |
 | `scripts/map_gen.gd` | Kartengenerator (punktsymmetrisch, fair) |
 | `scripts/game_state.gd` | Simulation; alle Aktionen laufen über `submit_command()` |
+| `scripts/sim_runner.gd` | Rechnet Einzelspiel, Menü-Hintergrund und Benchmark in einem eigenen Thread; Anzeige und Eingabe arbeiten mit einem Spiegel des Spielstands |
 | `scripts/ai_player.gd` | KI, nutzt dieselben Befehle wie der Spieler |
 | `scripts/net_server.gd`, `net_room.gd` | Spielserver: Verbindungen, Versionsprüfung, Räume; ein Raum = Lobby + Simulation |
 | `scripts/net_client.gd`, `net_proto.gd` | Client, Nachrichten und Snapshots |
@@ -134,6 +136,8 @@ Im Hauptmenü unter **Benchmark** (oder `godot --path /home/daniel/HexConquer --
 | `scripts/world_view.gd`, `shape_batch.gd` | 3D-Darstellung, Platzhalter-Modelle; gleiche Einheiten (und Lebensbalken) werden gruppiert gezeichnet |
 | `scripts/camera_rig.gd`, `input_controller.gd`, `hud.gd` | Kamera, Eingabe, Oberfläche |
 | `tools/sim_test.gd` | KI gegen KI ohne Grafik, gibt den Spielverlauf aus |
+
+Nach Änderungen an `sim_runner.gd` oder wenn Anzeige oder Oberfläche neue Werte aus dem Spielstand brauchen: `tools/thread_test.gd` prüft, dass das Spiel mit und ohne Thread gleich verläuft.
 
 KI-gegen-KI-Test:
 

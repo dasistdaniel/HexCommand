@@ -27,7 +27,9 @@ var winner := -1               # Siegerteam
 var time := 0.0
 ## Mehrspieler-Client: keine eigene Simulation, Zustand kommt vom Server (NetClient.apply_snapshot)
 var remote := false
-var cmd_sink: Callable          # im Client-Modus: Befehle an den Server schicken
+var cmd_sink: Callable          # Befehle nicht selbst ausführen, sondern weitergeben (Server, SimRunner)
+## Spiegel eines Spiels, das in einem eigenen Thread gerechnet wird (siehe SimRunner)
+var runner: SimRunner
 
 ## Kartenanteil über die Zeit: [Zeit, [Prozent je Spieler]], alle HIST_STEP Sekunden
 var history: Array = []
@@ -110,15 +112,16 @@ func setup(cfg: Dictionary) -> void:
 
 
 func submit_command(cmd: Dictionary) -> void:
+	if cmd_sink.is_valid():
+		cmd_sink.call(cmd)
+		return
 	if remote:
-		if cmd_sink.is_valid():
-			cmd_sink.call(cmd)
 		return
 	commands.append(cmd)
 
 
 func _process(delta: float) -> void:
-	if not running or paused or remote:
+	if not running or paused or remote or runner != null:
 		return
 	_acc += minf(delta, 1.0)
 	while running:
@@ -308,7 +311,7 @@ func spawn_unit(pid: int, type: String, hx: int, from_pos: Vector3) -> Entity:
 	e.hex = hx
 	e.goal = hx
 	e.pos = from_pos
-	e.facing = randf() * TAU
+	e.facing = fmod(e.id * 2.4, TAU)   # bunt gemischt, ohne den gemeinsamen Zufall (Threads)
 	grid.occ[hx] += int(e.def["slots"])
 	ents[e.id] = e
 	return e

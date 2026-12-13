@@ -11,6 +11,7 @@ var last_cfg: Dictionary = {}   # letztes Einzelspiel, für "Neu starten"
 var reconnecting := false
 var _reconnect_id := 0
 var game: GameState
+var threaded := true           # Einzelspiel in eigenem Thread rechnen (tools/trailer.gd schaltet das ab)
 var view: WorldView
 var rig: CameraRig
 var input: InputController
@@ -62,9 +63,8 @@ func start_demo() -> void:
 	for k in 3:
 		players.append({"name": "KI %d" % (k + 1), "color": Defs.COLORS[(first + k * 2) % Defs.COLORS.size()],
 			"faction": k % Defs.FACTIONS.size(), "ai": true, "difficulty": 2})
-	demo_game = GameState.new()
+	demo_game = SimRunner.launch({"w": 32, "h": 24, "seed": randi(), "win": 70.0, "players": players})
 	add_child(demo_game)
-	demo_game.setup({"w": 32, "h": 24, "seed": randi(), "win": 70.0, "players": players})
 	demo_game.game_over.connect(_on_demo_over.bind(demo_game))
 	demo_view = WorldView.new()
 	demo_view.spectator = true
@@ -175,9 +175,13 @@ func _setup_environment() -> void:
 func start_game(cfg: Dictionary) -> void:
 	stop_demo()
 	last_cfg = cfg.duplicate(true)
-	game = GameState.new()
-	add_child(game)
-	game.setup(cfg)
+	if threaded:
+		game = SimRunner.launch(cfg)
+		add_child(game)
+	else:
+		game = GameState.new()
+		add_child(game)
+		game.setup(cfg)
 	_build_world(0)
 
 

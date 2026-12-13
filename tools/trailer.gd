@@ -231,6 +231,7 @@ func _scene_base(t: float) -> void:
 	if once("base"):
 		va.visible = false
 		ga.paused = true
+		main.threaded = false   # die Aufnahme rechnet die Schritte selbst
 		main.start_game({"w": 32, "h": 24, "seed": 2024, "win": 60.0, "players": [
 			{"name": "Du", "color": Defs.COLORS[0], "faction": 0, "ai": false},
 			{"name": "KI", "color": Defs.COLORS[1], "faction": 1, "ai": true, "difficulty": 1}]})

@@ -5,6 +5,8 @@ extends CanvasLayer
 ## Danach läuft das Gefecht ohne weitere Verstärkung hinter dem (ausblendbaren) Ergebnis weiter.
 ##
 ## Eine Stufe hält eine Bildrate, wenn höchstens ein Bild pro Sekunde länger braucht als erlaubt.
+## Außerdem muss das Spiel in voller Geschwindigkeit laufen: Die Spiellogik rechnet in einem eigenen
+## Thread (SimRunner) und würde bei zu vielen Einheiten zur Zeitlupe, ohne dass die Bildrate sinkt.
 ## "low" ist die Bildrate dieses Grenzbilds, also des langsamsten nach Abzug von einem Bild je Sekunde.
 
 signal closed
@@ -17,18 +19,20 @@ const MAX_UNITS := 5000
 const WARM_SECS := 2.0          # nach Erreichen der Stufe: einschwingen lassen
 const FILL_MAX_SECS := 12.0     # so lange höchstens auf die volle Einheitenzahl warten
 const MEASURE_SECS := 5.0
-const SPAWN_STEP := 0.05        # Verstärkung häppchenweise, damit sie selbst nicht ruckelt
-const SPAWN_PER_STEP := 6
+const SPAWN_PER_STEP := 6       # Verstärkung häppchenweise, je Simulationsschritt (bei vielen Einheiten mehr)
+const MIN_GROWTH := 1.02        # wächst die Armee von Stufe zu Stufe weniger, ist Schluss
 const GOOD := 60.0
 const PLAYABLE := 30.0
+const MIN_SPEED := 0.95         # langsameres Spieltempo gilt als nicht geschafft
 ## Mischung der Verstärkung (Gewichte), angelehnt an das, was die KI selbst baut
 const MIX := {"schuetze": 36, "raketen": 18, "scharf": 8, "buggy": 12, "panzer": 14,
 	"artillerie": 6, "flak": 3, "heli": 3}
 
-var game: GameState
+var game: GameState             # Spiegel für die Anzeige
+var sim: GameState              # das gerechnete Spiel, gehört dem Thread von game.runner
 var view: WorldView
 var rig: CameraRig
-var stages: Array = []          # {"units", "avg", "low", "slow": mittlere Zeiten der langsamsten Bilder in ms}
+var stages: Array = []          # {"units", "avg", "low", "speed": Spieltempo, "slow": mittlere Zeiten der langsamsten Bilder in ms}
 var done := false
 var aborted := false
 var unfocused := false
@@ -38,14 +42,14 @@ var _types: Array = []
 var _target := START_UNITS
 var _phase := "fill"            # fill -> warm -> measure
 var _phase_t := 0.0
-var _spawn_t := 0.0
+var _time0 := 0.0               # Spielzeit zu Beginn der Messung
 var _own: Array = []            # je Spieler seine begehbaren Felder, für die Verstärkung
 var _own_t := 0.0
 var _last_us := 0
 var _frames := PackedFloat32Array()
 var _unit_sum := 0.0
-var _parts: Array = []          # je Bild: [Logik, Darstellung, GPU, Verstärkung] in ms
-var _last_parts := [0.0, 0.0, 0.0, 0.0]
+var _parts: Array = []          # je Bild: [Spielstand übernehmen, Darstellung, GPU] in ms
+var _last_parts := [0.0, 0.0, 0.0]
 var _first_try: Dictionary = {} # Messung, die gerade wiederholt wird
 var _live_t := 0.0
 var _live_n := 0
@@ -84,19 +88,21 @@ func _build_world() -> void:
 	for k in 4:
 		players.append({"name": "KI %d" % (k + 1), "color": Defs.COLORS[k],
 			"faction": k % Defs.FACTIONS.size(), "ai": true, "difficulty": 1})
-	game = GameState.new()
-	add_child(game)
 	# Siegziel unerreichbar: das Gefecht soll bis zum Ende der Messung laufen
-	game.setup({"w": MAP.x, "h": MAP.y, "seed": MAP_SEED, "win": 1000.0, "players": players})
-	for ai in game.ais:
+	game = SimRunner.launch({"w": MAP.x, "h": MAP.y, "seed": MAP_SEED, "win": 1000.0, "players": players})
+	add_child(game)
+	sim = game.runner.sim
+	for ai in sim.ais:
 		ai.rng.seed = MAP_SEED + ai.pid
 	_share_map()
+	game.runner.sync()
+	game.runner.before_step = _reinforce
 	view = WorldView.new()
 	view.spectator = true
 	add_child(view)
 	view.setup(game, 0)
 	# Beide werden von hier aus aufgerufen, so lässt sich ihre Rechenzeit messen
-	game.set_process(false)
+	game.runner.set_process(false)
 	view.set_process(false)
 	rig = CameraRig.new()
 	rig.demo = true
@@ -111,23 +117,24 @@ func _build_world() -> void:
 ## Karte von Anfang an aufteilen (jedes Feld an die nächste Basis): so treffen die Fronten
 ## sofort aufeinander und es wird im Gefecht gemessen, nicht beim Besetzen leerer Felder
 func _share_map() -> void:
-	var bases: Array = game.ents.values().filter(func(e): return e.type == "bauhof")
-	for i in game.grid.n:
-		if not game.grid.terrain_ok(i):
+	var grid := sim.grid
+	var bases: Array = sim.ents.values().filter(func(e): return e.type == "bauhof")
+	for i in grid.n:
+		if not grid.terrain_ok(i):
 			continue
 		var best: Entity = bases[0]
 		for b in bases:
-			if game.grid.dist(i, b.hex) < game.grid.dist(i, best.hex):
+			if grid.dist(i, b.hex) < grid.dist(i, best.hex):
 				best = b
-		game.grid.tile_owner[i] = best.owner_id
-		game.grid.control[i] = 100.0
+		grid.tile_owner[i] = best.owner_id
+		grid.control[i] = 100.0
 
 
 # ---------------------------------------------------------------- Ablauf
 
 func _process(delta: float) -> void:
 	if done:
-		game._process(delta)
+		game.runner.pump(delta)
 		view._process(delta)
 		_update_live(delta)
 		return
@@ -139,18 +146,13 @@ func _process(delta: float) -> void:
 		_unit_sum += unit_count()
 		_parts.append(_last_parts)   # die Bildzeit umfasst die Arbeit des vorigen Durchlaufs
 
-	var ts := Time.get_ticks_usec()
-	_spawn_t += delta
-	if _spawn_t >= SPAWN_STEP:
-		_spawn_t = 0.0
-		_reinforce()
 	var t0 := Time.get_ticks_usec()
-	game._process(delta)
+	game.runner.pump(delta)
 	var t1 := Time.get_ticks_usec()
 	view._process(delta)
 	var t2 := Time.get_ticks_usec()
 	_last_parts = [(t1 - t0) / 1000.0, (t2 - t1) / 1000.0,
-		RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), (t0 - ts) / 1000.0]
+		RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())]
 
 	_phase_t += frame
 	match _phase:
@@ -174,6 +176,7 @@ func _set_phase(p: String) -> void:
 		_frames.clear()
 		_unit_sum = 0.0
 		_parts = []
+		_time0 = game.time
 
 
 ## Bildrate, die bis auf ein Bild pro Sekunde alle Bilder erreichen
@@ -194,9 +197,9 @@ func _slow_parts(count: int) -> Array:
 	var idx: Array = range(_frames.size())
 	idx.sort_custom(func(a, b): return _frames[a] > _frames[b])
 	idx = idx.slice(0, maxi(count, 1))
-	var out := [0.0, 0.0, 0.0, 0.0]
+	var out := [0.0, 0.0, 0.0]
 	for i in idx:
-		for k in 4:
+		for k in 3:
 			out[k] += _parts[i][k] / idx.size()
 	return out
 
@@ -206,8 +209,9 @@ func _finish_stage() -> void:
 	var total := 0.0
 	for f in _frames:
 		total += f
-	var st := {"units": roundi(_unit_sum / n), "avg": n / total, "low": low_fps(_frames), "slow": _slow_parts(int(total) * 2)}
-	var missed := _missed(st["low"])
+	var st := {"units": roundi(_unit_sum / n), "avg": n / total, "low": low_fps(_frames),
+		"speed": minf(1.0, (game.time - _time0) / total), "slow": _slow_parts(int(total) * 2)}
+	var missed := _missed(st)
 	if _first_try.is_empty():
 		if missed:
 			# einmal wiederholen: ein einzelner Hänger von außen soll nicht zählen
@@ -215,13 +219,15 @@ func _finish_stage() -> void:
 			_set_phase("fill")
 			return
 	else:
-		if _first_try["low"] > st["low"]:
+		if _score(_first_try) > _score(st):
 			st = _first_try
 		_first_try = {}
+	# Einheiten fallen so schnell, wie Verstärkung kommt: mehr passen nicht in dieses Gefecht
+	var full: bool = not stages.is_empty() and st["units"] < stages[-1]["units"] * MIN_GROWTH
 	stages.append(st)
-	print("Benchmark: %d Einheiten, %d FPS, langsamste Bilder %d FPS (davon Logik %.1f ms, Darstellung %.1f ms, GPU %.1f ms, Verstärkung %.1f ms)" % (
-		[st["units"], st["avg"], st["low"]] + st["slow"]))
-	if st["low"] < PLAYABLE or st["units"] >= MAX_UNITS:
+	print("Benchmark: %d Einheiten, %d FPS, langsamste Bilder %d FPS (davon Spielstand %.1f ms, Darstellung %.1f ms, GPU %.1f ms), Spieltempo %d %%" % (
+		[st["units"], st["avg"], st["low"]] + st["slow"] + [roundi(st["speed"] * 100.0)]))
+	if full or _score(st) < PLAYABLE or st["units"] >= MAX_UNITS:
 		_finish()
 		return
 	var cur := maxi(_target, unit_count())
@@ -230,17 +236,23 @@ func _finish_stage() -> void:
 
 
 ## Unterschreitet die Messung eine Grenze, die bisher gehalten wurde?
-func _missed(low: float) -> bool:
+func _missed(st: Dictionary) -> bool:
+	var low := _score(st)
 	if low < PLAYABLE:
 		return true
 	return low < GOOD and limit(stages, GOOD) == (stages[-1]["units"] if not stages.is_empty() else 0)
+
+
+## Maßgebliche Bildrate einer Stufe; 0, wenn das Spiel dabei in Zeitlupe lief
+static func _score(st: Dictionary) -> float:
+	return st["low"] if st.get("speed", 1.0) >= MIN_SPEED else 0.0
 
 
 ## Einheitenzahl der letzten Stufe, bevor die Bildrate fps zum ersten Mal unterschritten wurde (0 = nie gehalten)
 static func limit(list: Array, fps: float) -> int:
 	var best := 0
 	for st in list:
-		if st["low"] < fps:
+		if _score(st) < fps:
 			break
 		best = st["units"]
 	return best
@@ -254,10 +266,13 @@ func unit_count() -> int:
 	return n
 
 
+## Läuft im Thread der Simulation, vor jedem Schritt (SimRunner.before_step): nur sim anfassen.
 ## Fehlende Einheiten ergänzen: auf eigenen Feldern, zuerst beim Spieler mit den wenigsten
 func _reinforce() -> void:
+	if done:
+		return
 	var have := [0, 0, 0, 0]
-	for e in game.ents.values():
+	for e in sim.ents.values():
 		if e.kind == "unit":
 			have[e.owner_id] += 1
 		elif e.type == "bauhof":
@@ -265,14 +280,14 @@ func _reinforce() -> void:
 	var missing: int = _target - (have[0] + have[1] + have[2] + have[3])
 	if missing <= 0:
 		return
-	if _own.is_empty() or game.time - _own_t > 2.0:
-		_own_t = game.time
+	if _own.is_empty() or sim.time - _own_t > 2.0:
+		_own_t = sim.time
 		_own = [[], [], [], []]
-		for i in game.grid.n:
-			var o := game.grid.tile_owner[i]
-			if o >= 0 and game.grid.walkable(i):
+		for i in sim.grid.n:
+			var o := sim.grid.tile_owner[i]
+			if o >= 0 and sim.grid.walkable(i):
 				_own[o].append(i)
-	for k in mini(missing, SPAWN_PER_STEP):
+	for k in mini(missing, maxi(SPAWN_PER_STEP, _target / 120)):
 		var pid := 0
 		for p in range(1, 4):
 			if have[p] < have[pid]:
@@ -282,9 +297,9 @@ func _reinforce() -> void:
 			continue
 		var type: String = _types[_rng.randi() % _types.size()]
 		var from: int = _own[pid][_rng.randi() % _own[pid].size()]
-		var hx := game._free_hex_near(from, int(Defs.UNITS[type]["slots"]))
+		var hx := sim._free_hex_near(from, int(Defs.UNITS[type]["slots"]))
 		if hx >= 0:
-			game.spawn_unit(pid, type, hx, game.grid.center(hx))
+			sim.spawn_unit(pid, type, hx, sim.grid.center(hx))
 
 
 # ---------------------------------------------------------------- Anzeige während der Messung
@@ -379,7 +394,7 @@ func limit_text(fps: float) -> String:
 	var n := limit(stages, fps)
 	if n == 0:
 		return "unter %d" % stages[0]["units"]
-	if stages[-1]["low"] >= fps and n == stages[-1]["units"]:
+	if _score(stages[-1]) >= fps and n == stages[-1]["units"]:
 		return "über %d" % n
 	return str(n)
 
@@ -398,8 +413,10 @@ static func settings_text() -> String:
 
 ## Was die langsamsten Bilder der letzten Stufe am meisten aufgehalten hat
 func bottleneck() -> String:
+	if stages[-1]["speed"] < MIN_SPEED:
+		return "Zuletzt kam die Spiellogik (Prozessor) nicht mehr mit: Das Spiel lief nur noch mit %d %% Tempo" % roundi(stages[-1]["speed"] * 100.0)
 	var slow: Array = stages[-1]["slow"]
-	var parts := [["die Spiellogik (Prozessor)", slow[0]], ["das Aktualisieren der Figuren (Prozessor)", slow[1]],
+	var parts := [["das Übernehmen des Spielstands (Prozessor)", slow[0]], ["das Aktualisieren der Figuren (Prozessor)", slow[1]],
 		["die Grafikkarte", slow[2]]]
 	parts.sort_custom(func(a, b): return a[1] > b[1])
 	return "Die langsamsten Bilder bremst zuletzt vor allem %s: etwa %.0f ms (60 FPS erlauben 17, 30 FPS 33)" % parts[0]
