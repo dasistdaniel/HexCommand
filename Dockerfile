@@ -1,7 +1,7 @@
 # HexCommand-Spielserver (ohne Grafik). Bauen und starten: siehe docker-compose.yml / README.md
 FROM debian:bookworm-slim
 
-ARG GODOT_VERSION=4.7.2
+ARG GODOT_VERSION=4.8
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates wget unzip libfontconfig1 \
  && rm -rf /var/lib/apt/lists/* \
