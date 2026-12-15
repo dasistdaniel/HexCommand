@@ -21,7 +21,7 @@ jobs:
         include:
           # 22.04: ältere glibc, damit es auch auf dem Server (Debian 12) und älteren Linux-Systemen läuft
           - { name: linux, os: ubuntu-22.04, args: "platform=linux arch=x86_64", godot: Godot_v4.8-stable_linux.x86_64 }
-          - { name: windows, os: windows-latest, args: "platform=windows arch=x86_64", godot: Godot_v4.8-stable_win64.exe }
+          - { name: windows, os: windows-latest, args: "platform=windows arch=x86_64", godot: Godot_v4.8-stable_win64.exe, exe: Godot_v4.8-stable_win64_console.exe }
           - { name: macos, os: macos-latest, args: "platform=macos arch=universal macos_deployment_target=11.0", godot: Godot_v4.8-stable_macos.arm64 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -39,8 +39,9 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
           curl -fsSL -o godot.zip "$GODOT/${{ matrix.godot }}.zip"
-          unzip -q godot.zip && ls
-          if [ "${{ matrix.name }}" = macos ]; then exe=$(ls -d "$PWD"/*.app)/Contents/MacOS/Godot; else exe="$PWD/${{ matrix.godot }}"; fi
+          if [ "${{ matrix.name }}" = windows ]; then 7z x -y godot.zip > /dev/null; else unzip -q godot.zip; fi   # unzip fehlt unter Windows
+          ls
+          if [ "${{ matrix.name }}" = macos ]; then exe=$(ls -d "$PWD"/*.app)/Contents/MacOS/Godot; else exe="$PWD/${{ matrix.exe || matrix.godot }}"; fi
           cd "$GITHUB_WORKSPACE"
           "$exe" --headless --path . --import
           "$exe" --headless --path . --script res://tools/native_test.gd
