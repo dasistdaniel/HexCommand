@@ -9,7 +9,7 @@ var view: WorldView
 var rig: CameraRig
 var hud: Hud
 var audio: AudioManager
-var pid := 0
+var pid := 0                   # -1 = Zuschauer: kann nur ansehen und auswählen
 var drag_start := Vector2.ZERO
 var mouse_down := false
 var dragging := false
@@ -127,6 +127,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				hud.open_pause_menu()
 		elif hud.pause_open():
+			pass
+		elif pid < 0 and hud.spectator_key(k):
 			pass
 		elif k.keycode >= KEY_1 and k.keycode <= KEY_9:
 			var n := int(k.keycode - KEY_0)

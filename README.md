@@ -10,6 +10,13 @@ godot --path /home/daniel/HexConquer
 
 Oder das Projekt im Godot-Editor öffnen und F5 drücken.
 
+## Einzelspieler
+
+Bis zu 6 Spieler, jeder mit eigener Farbe, Fraktion, Team und KI-Stärke (z. B. 3 gegen 3 oder eine schwere KI gegen zwei leichte).
+
+- **Kartenform:** Rechteck (bis 4 Spieler) oder Sechseck (2 bis 6 Spieler, ab 5 immer). Auf dem Sechseck startet jeder in einer Ecke, und alle Ecken sind genau gleich aufgebaut. Bei 4 Spielern bleiben zwei gegenüberliegende Ecken leer, das ist für alle gleich. Bei 5 Spielern bleibt eine leer: Wer daneben startet, ist deutlich im Vorteil.
+- **KI gegen KI:** zuschauen ohne Nebel. Tempo mit den Knöpfen rechts oben oder den Tasten 1, 2 und 4, Pause mit P. Ein Klick auf einen Namen springt zu dessen Basis, H zur Kartenmitte.
+
 ## Mehrspieler
 
 Im Hauptmenü auf **Mehrspieler**.
@@ -17,7 +24,7 @@ Im Hauptmenü auf **Mehrspieler**.
 - **LAN:** Einer klickt „LAN-Spiel eröffnen“, die anderen sehen das Spiel in der Liste und treten per Doppelklick bei. Mit aktiver Firewall (ufw) auf allen beteiligten Rechnern die UDP-Ports 7777–7789 fürs Heimnetz freigeben: `sudo ufw allow from 192.168.178.0/24 to any port 7777:7789 proto udp`. Spiele auf dem eigenen Rechner erscheinen auch ohne Freigabe.
 - **Internet:** Auf dem VPS läuft ein eigener Spielserver (siehe unten). Alle tragen dessen Adresse ein (`server.example.de` oder `1.2.3.4:7777`) und klicken „Verbinden“. Niemand braucht eine Portweiterleitung.
 - **Räume:** Nach dem Verbinden erscheint die Liste der Spiele auf dem Server. „Neues Spiel eröffnen“ (optional mit Passwort, 🔒 in der Liste) oder ein offenes per Doppelklick betreten. Bis zu 8 Räume spielen gleichzeitig und unabhängig; ein Raum verschwindet, sobald niemand mehr drin ist. Beim LAN-Spiel eröffnet der Gastgeber automatisch einen Raum.
-- **Lobby (pro Raum):** bis zu 4 Plätze, Menschen oder KI. Jeder wählt Farbe, Fraktion und Team, der Spielleiter (★, wer zuerst da war) fügt KI hinzu, wählt Karte und Siegziel und startet, sobald alle „Bereit“ sind. Chat in der Lobby und im Spiel (Enter).
+- **Lobby (pro Raum):** bis zu 6 Plätze, Menschen oder KI. Jeder wählt Farbe, Fraktion und Team, der Spielleiter (★, wer zuerst da war) fügt KI hinzu, wählt Kartengröße, Kartenform (siehe oben) und Siegziel und startet, sobald alle „Bereit“ sind. Chat in der Lobby und im Spiel (Enter).
 - **Teams:** gleiche Teamnummer = verbündet. Verbündete sehen gemeinsam, ihre Eroberungskraft auf einem Feld zählt zusammen (das Feld bekommt der Stärkste), man darf auf Feldern von Verbündeten bauen und der Kartenanteil des Teams zählt für den Sieg. „allein“ = jeder gegen jeden.
 - **Verbindung weg:** Das Spiel läuft weiter, die Einheiten des Spielers bleiben stehen und wehren sich, seine Produktion ruht; alle sehen einen Countdown. Sein Spiel verbindet sich 60 s lang von selbst neu und er spielt weiter (auch nach einem Neustart des Spiels: einfach wieder mit dem Server verbinden). Kommt er nicht rechtzeitig zurück, scheidet er aus: Einheiten und Gebäude verschwinden, seine Felder zählen weiter für sein Team, bis Gegner sie erobern.
 - **Spiel verlassen:** Wer freiwillig geht, scheidet sofort auf dieselbe Weise aus.
@@ -108,7 +115,7 @@ Baumenü: Linksklick = in Auftrag geben bzw. fertiges Gebäude platzieren, Recht
 
 ## Benchmark
 
-Im Hauptmenü unter **Benchmark** (oder `godot --path /home/daniel/HexConquer -- --benchmark`): Vier KIs kämpfen auf einer festen großen Karte, die Zahl der Einheiten steigt in Stufen. Das Ergebnis sind zwei Zahlen: Einheiten bei flüssigen 60 FPS und bei noch spielbaren 30 FPS, dazu ein Diagramm und was die langsamsten Bilder aufhält.
+Im Hauptmenü unter **Benchmark** (oder `godot --path /home/daniel/HexConquer -- --benchmark`): Sechs KIs kämpfen auf einer festen großen Sechseck-Karte, die Zahl der Einheiten steigt in Stufen. Das Ergebnis sind zwei Zahlen: Einheiten bei flüssigen 60 FPS und bei noch spielbaren 30 FPS, dazu ein Diagramm und was die langsamsten Bilder aufhält.
 
 - Eine Stufe hält eine Bildrate, wenn höchstens ein Bild pro Sekunde länger braucht als erlaubt; der Durchschnitt allein würde kurze Hänger verstecken. Eine verfehlte Stufe wird einmal wiederholt.
 - Gemessen wird mit den eigenen Grafikeinstellungen, VSync und Bildraten-Grenze sind währenddessen aus. Die Kamera ist so weit herausgezoomt wie im Spiel möglich.
@@ -122,7 +129,7 @@ Im Hauptmenü unter **Benchmark** (oder `godot --path /home/daniel/HexConquer --
 |---|---|
 | `scripts/defs.gd` | Alle Spielwerte (Einheiten, Gebäude, Balance) |
 | `scripts/hex_grid.gd` | Hex-Geometrie, Feldzustand, Wegfindung (AStar2D) |
-| `scripts/map_gen.gd` | Kartengenerator (punktsymmetrisch, fair) |
+| `scripts/map_gen.gd` | Kartengenerator: Rechteck (punktsymmetrisch) und Sechseck (sechsfach drehsymmetrisch) |
 | `scripts/game_state.gd` | Simulation; alle Aktionen laufen über `submit_command()` |
 | `scripts/sim_runner.gd` | Rechnet Einzelspiel, Menü-Hintergrund und Benchmark in einem eigenen Thread; Anzeige und Eingabe arbeiten mit einem Spiegel des Spielstands |
 | `scripts/ai_player.gd` | KI, nutzt dieselben Befehle wie der Spieler |
@@ -145,4 +152,4 @@ KI-gegen-KI-Test:
 godot --headless --path /home/daniel/HexConquer --script res://tools/sim_test.gd
 ```
 
-Weitere Tests: `tools/team_test.gd` (2 gegen 2), `tools/rejoin_test.gd` (Verbindungsabbruch, Rückkehr, Ausscheiden), `tools/net_test.gd` (Server, Räume mit Passwort und drei Clients in einem Prozess). Zum Ausprobieren mit Grafik: `godot --path /home/daniel/HexConquer -- --mp-autostart` eröffnet ein LAN-Spiel gegen die KI und startet es sofort.
+Weitere Tests: `tools/map_test.gd` (Sechseck-Karten: gleiche Ecken, Wege), `tools/team_test.gd` (2 gegen 2), `tools/rejoin_test.gd` (Verbindungsabbruch, Rückkehr, Ausscheiden), `tools/net_test.gd` (Server, Räume mit Passwort und drei Clients in einem Prozess). Zum Ausprobieren mit Grafik: `godot --path /home/daniel/HexConquer -- --mp-autostart` eröffnet ein LAN-Spiel gegen die KI und startet es sofort.

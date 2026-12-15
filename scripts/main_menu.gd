@@ -10,8 +10,7 @@ const LINE := Color(0.2, 0.25, 0.3)
 const DIM := Color(0.6, 0.66, 0.72)
 const NAV := [["single", "Einzelspieler"], ["multi", "Mehrspieler"], ["settings", "Einstellungen"],
 	["controls", "Steuerung"], ["bench", "Benchmark"], ["quit", "Beenden"]]
-const SIZE_NAMES := ["Klein", "Mittel", "Groß"]
-const SIZE_INFO := ["32×24 Felder, kurze Partie", "44×32 Felder, etwa 15 Minuten", "60×44 Felder, lange Partie"]
+const SIZE_INFO := ["kurze Partie", "mittlere Partie", "lange Partie"]
 
 var settings: SettingsPanel
 var main: Node
@@ -24,6 +23,11 @@ var _pages: Dictionary = {}     # Schlüssel -> Control
 var _content: MarginContainer
 var _panel: PanelContainer
 var _map_info: Label
+var _slots: Array = []          # Spielerliste des Einzelspiels, siehe _load_slots
+var _slots_grid: GridContainer
+var _shape_btns: Array = []
+var _add_btn: Button
+var _start_btn: Button
 
 
 func _ready() -> void:
@@ -217,11 +221,12 @@ func _choice_button(text: String) -> Button:
 
 
 ## Reihe von Umschaltknöpfen, Auswahl wird unter key gespeichert
-func _choice(parent: Control, label: String, key: String, items: Array, on_change := Callable()) -> void:
+func _choice(parent: Control, label: String, key: String, items: Array, on_change := Callable()) -> Array:
 	_row_label(parent, label)
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 8)
 	parent.add_child(hb)
+	var out: Array = []
 	var group := ButtonGroup.new()
 	var sel: int = clampi(int(GameSettings.get_v(key)), 0, items.size() - 1)
 	for i in items.size():
@@ -234,6 +239,8 @@ func _choice(parent: Control, label: String, key: String, items: Array, on_chang
 			if on_change.is_valid():
 				on_change.call())
 		hb.add_child(b)
+		out.append(b)
+	return out
 
 
 func _primary_button(text: String) -> Button:
@@ -306,86 +313,186 @@ func _build_multi() -> Control:
 
 
 func _build_single() -> Control:
+	_slots = _load_slots()
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 18)
+	vb.add_theme_constant_override("separation", 14)
 	_heading(vb, "Neues Gefecht")
+	# Auswahl scrollt auf kleinen Bildschirmen, der Start-Knopf bleibt immer sichtbar
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+	var top := VBoxContainer.new()
+	top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_theme_constant_override("separation", 14)
+	scroll.add_child(top)
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 16)
-	g.add_theme_constant_override("v_separation", 12)
-	vb.add_child(g)
-	_choice(g, "Deine Fraktion", "single/fac", Defs.FACTIONS)
-	_row_label(g, "Deine Farbe")
-	g.add_child(_color_row())
-	_choice(g, "Karte", "single/size", SIZE_NAMES, _update_map_info)
-	_choice(g, "Siegziel", "single/win", ["40 %", "50 %", "60 %", "70 %", "80 %"], _update_map_info)
-	_choice(g, "Gegner", "single/ai_n", ["1 KI", "2 KI", "3 KI"], _update_map_info)
-	_choice(g, "KI-Stärke", "single/diff", NetProto.DIFF_NAMES)
-	_choice(g, "KI-Fraktion", "single/ai_fac", ["Zufall"] + Defs.FACTIONS)
-	var grow := Control.new()
-	grow.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vb.add_child(grow)
+	g.add_theme_constant_override("v_separation", 10)
+	top.add_child(g)
+	_choice(g, "Modus", "single/mode", ["Selbst spielen", "KI gegen KI"], _refresh_single)
+	_choice(g, "Kartengröße", "single/size", NetProto.SIZE_NAMES, _refresh_single)
+	_shape_btns = _choice(g, "Kartenform", "single/shape", NetProto.SHAPE_NAMES, _refresh_single)
+	_choice(g, "Siegziel", "single/win", ["40 %", "50 %", "60 %", "70 %", "80 %"], _refresh_single)
+	_slots_grid = GridContainer.new()
+	_slots_grid.columns = 6
+	_slots_grid.add_theme_constant_override("h_separation", 10)
+	_slots_grid.add_theme_constant_override("v_separation", 6)
+	top.add_child(_slots_grid)
+	_add_btn = Button.new()
+	_add_btn.text = "+ KI hinzufügen"
+	_add_btn.focus_mode = Control.FOCUS_NONE
+	_add_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_add_btn.pressed.connect(func():
+		_slots.append({"color": _free_color(), "fac": 0, "team": 0, "diff": 1})
+		_slots_changed())
+	top.add_child(_add_btn)
 	var foot := HBoxContainer.new()
 	vb.add_child(foot)
 	_map_info = Label.new()
 	_map_info.add_theme_color_override("font_color", DIM)
 	_map_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_map_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_map_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	foot.add_child(_map_info)
-	var start := _primary_button("Gefecht starten")
-	start.pressed.connect(start_single)
-	foot.add_child(start)
-	_update_map_info()
+	_start_btn = _primary_button("Gefecht starten")
+	_start_btn.pressed.connect(start_single)
+	foot.add_child(_start_btn)
+	_refresh_single()
 	return vb
 
 
-func _update_map_info() -> void:
-	if _map_info == null:
+## Gespeicherte Spielerliste: je Platz {color, fac (0 = Zufall, sonst Fraktion + 1),
+## team (siehe NetProto.TEAM_NAMES), diff}. Platz 0 bist du, außer bei KI gegen KI.
+func _load_slots() -> Array:
+	var out: Array = (GameSettings.get_v("single/slots") as Array).duplicate(true)
+	if out.size() >= 2 and out.size() <= NetProto.MAX_PLAYERS:
+		return out
+	# noch keine Liste: aus der früheren Auswahl (Anzahl, Stärke und Fraktion der KI) übernehmen
+	var col: int = int(GameSettings.get_v("single/color"))
+	out = [{"color": col, "fac": int(GameSettings.get_v("single/fac")) + 1, "team": 0, "diff": 1}]
+	for k in int(GameSettings.get_v("single/ai_n")) + 1:
+		out.append({"color": (col + k + 1) % Defs.COLORS.size(), "fac": int(GameSettings.get_v("single/ai_fac")),
+			"team": 0, "diff": int(GameSettings.get_v("single/diff"))})
+	return out
+
+
+func _slots_changed() -> void:
+	GameSettings.set_v("single/slots", _slots)
+	_snd()
+	_refresh_single()
+
+
+func _free_color() -> int:
+	for c in Defs.COLORS.size():
+		if not _slots.any(func(s): return int(s["color"]) == c):
+			return c
+	return 0
+
+
+func _watching() -> bool:
+	return int(GameSettings.get_v("single/mode")) == 1
+
+
+func _slot_name(k: int) -> String:
+	if _watching():
+		return "KI %d" % (k + 1)
+	if k == 0:
+		return "Du"
+	return "KI" if _slots.size() == 2 else "KI %d" % k
+
+
+## Spielerliste, Kartenform und Fußzeile an die Auswahl anpassen
+func _refresh_single() -> void:
+	for c in _slots_grid.get_children():
+		_slots_grid.remove_child(c)
+		c.queue_free()
+	for h in ["Spieler", "Farbe", "Fraktion", "Team", "Stärke", ""]:
+		var l := Label.new()
+		l.text = h
+		l.add_theme_color_override("font_color", DIM)
+		_slots_grid.add_child(l)
+	for k in _slots.size():
+		var s: Dictionary = _slots[k]
+		var human := k == 0 and not _watching()
+		var nl := Label.new()
+		nl.text = _slot_name(k)
+		nl.custom_minimum_size = Vector2(90, 0)
+		nl.add_theme_color_override("font_color", Defs.COLORS[int(s["color"])].lightened(0.25))
+		_slots_grid.add_child(nl)
+		_slot_opt(k, "color", Defs.COLOR_NAMES)
+		_slot_opt(k, "fac", ["Zufall"] + Defs.FACTIONS)
+		_slot_opt(k, "team", NetProto.TEAM_NAMES)
+		if human:
+			_slots_grid.add_child(Control.new())
+		else:
+			_slot_opt(k, "diff", NetProto.DIFF_NAMES)
+		if not human and _slots.size() > 2:
+			var rb := Button.new()
+			rb.text = "✕"
+			rb.tooltip_text = "KI entfernen"
+			rb.focus_mode = Control.FOCUS_NONE
+			rb.pressed.connect(func():
+				_slots.remove_at(k)
+				_slots_changed())
+			_slots_grid.add_child(rb)
+		else:
+			_slots_grid.add_child(Control.new())
+
+	_add_btn.disabled = _slots.size() >= NetProto.MAX_PLAYERS
+	var must_hex := _slots.size() > NetProto.RECT_PLAYERS   # so viele passen nur auf ein Sechseck
+	var shape := 1 if must_hex else int(GameSettings.get_v("single/shape"))
+	_shape_btns[0].disabled = must_hex
+	_shape_btns[0].tooltip_text = "Mit 5 oder 6 Spielern nur als Sechseck" if must_hex else ""
+	_shape_btns[shape].set_pressed_no_signal(true)
+	_shape_btns[1 - shape].set_pressed_no_signal(false)
+
+	var teams := {}
+	for k in _slots.size():
+		teams[NetProto.game_team(int(_slots[k]["team"]), k)] = true
+	_start_btn.disabled = teams.size() < 2
+	_start_btn.text = "Zuschauen" if _watching() else "Gefecht starten"
+	if teams.size() < 2:
+		_map_info.text = "Alle im selben Team – es braucht mindestens zwei Teams"
 		return
-	var n: int = int(GameSettings.get_v("single/ai_n")) + 1
-	_map_info.text = "%s · jeder gegen jeden, %d Gegner · Sieg bei %d %% der Karte" % [
-		SIZE_INFO[int(GameSettings.get_v("single/size"))], n, int(NetProto.WINS[int(GameSettings.get_v("single/win"))])]
+	var size := int(GameSettings.get_v("single/size"))
+	var map := NetProto.map_cfg(size, shape, _slots.size())
+	var mode := "jeder gegen jeden" if teams.size() == _slots.size() else "%d Teams" % teams.size()
+	_map_info.text = "%s · %s · %d Spieler, %s · Sieg bei %d %% der Karte" % [
+		"Sechseck, Kantenlänge %d" % ((int(map["w"]) >> 1) + 1) if map["hex"] else "%d×%d Felder" % [map["w"], map["h"]],
+		SIZE_INFO[size], _slots.size(), mode, int(NetProto.WINS[int(GameSettings.get_v("single/win"))])]
 
 
-func _color_row() -> HBoxContainer:
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 8)
-	var group := ButtonGroup.new()
-	var sel: int = clampi(int(GameSettings.get_v("single/color")), 0, Defs.COLORS.size() - 1)
-	for i in Defs.COLORS.size():
-		var b := Button.new()
-		b.toggle_mode = true
-		b.button_group = group
-		b.focus_mode = Control.FOCUS_NONE
-		b.tooltip_text = Defs.COLOR_NAMES[i]
-		b.custom_minimum_size = Vector2(36, 36)
-		var col: Color = Defs.COLORS[i]
-		b.add_theme_stylebox_override("normal", _box(col.darkened(0.15), col.darkened(0.15)))
-		b.add_theme_stylebox_override("hover", _box(col, col))
-		b.add_theme_stylebox_override("pressed", _box(col, Color.WHITE, 4, 3))
-		b.add_theme_stylebox_override("hover_pressed", _box(col, Color.WHITE, 4, 3))
-		b.button_pressed = i == sel
-		b.pressed.connect(func():
-			GameSettings.set_v("single/color", i)
-			_snd())
-		hb.add_child(b)
-	return hb
+func _slot_opt(k: int, key: String, items: Array) -> void:
+	var ob := OptionButton.new()
+	ob.focus_mode = Control.FOCUS_NONE
+	for i in items.size():
+		ob.add_item(items[i])
+		if key == "color":
+			ob.set_item_icon(i, LobbyUI.swatch(Defs.COLORS[i]))
+			if i != int(_slots[k]["color"]) and _slots.any(func(s): return int(s["color"]) == i):
+				ob.set_item_disabled(i, true)
+	ob.select(int(_slots[k][key]))
+	ob.item_selected.connect(func(i: int):
+		_slots[k][key] = i
+		_slots_changed())
+	_slots_grid.add_child(ob)
 
 
 func start_single() -> void:
-	var sz: Vector2i = NetProto.SIZES[int(GameSettings.get_v("single/size"))]
-	var pc: int = int(GameSettings.get_v("single/color"))
-	var players: Array = [{"name": "Du", "color": Defs.COLORS[pc], "faction": int(GameSettings.get_v("single/fac")), "ai": false}]
-	var ai_n: int = int(GameSettings.get_v("single/ai_n")) + 1
-	var ai_fac: int = int(GameSettings.get_v("single/ai_fac"))
-	var col := pc
-	for k in ai_n:
-		col = (col + 1) % Defs.COLORS.size()
-		players.append({"name": "KI" if ai_n == 1 else "KI %d" % (k + 1), "color": Defs.COLORS[col],
-			"faction": ai_fac - 1 if ai_fac > 0 else randi() % Defs.FACTIONS.size(), "ai": true,
-			"difficulty": int(GameSettings.get_v("single/diff"))})
-	var cfg := {"w": sz.x, "h": sz.y, "seed": randi(),
-		"win": NetProto.WINS[int(GameSettings.get_v("single/win"))], "players": players}
+	if _slots.is_empty():
+		_slots = _load_slots()
+	var players: Array = []
+	for k in _slots.size():
+		var s: Dictionary = _slots[k]
+		players.append({"name": _slot_name(k), "color": Defs.COLORS[int(s["color"])],
+			"faction": int(s["fac"]) - 1 if int(s["fac"]) > 0 else randi() % Defs.FACTIONS.size(),
+			"ai": k > 0 or _watching(), "difficulty": int(s["diff"]),
+			"team": NetProto.game_team(int(s["team"]), k)})
+	var cfg := NetProto.map_cfg(int(GameSettings.get_v("single/size")), int(GameSettings.get_v("single/shape")), _slots.size())
+	cfg.merge({"seed": randi(), "win": NetProto.WINS[int(GameSettings.get_v("single/win"))], "players": players,
+		"watch": _watching()})
 	hud.close_menu()
 	main.start_game(cfg)
 
@@ -395,7 +502,7 @@ func _build_bench() -> Control:
 	vb.add_theme_constant_override("separation", 18)
 	_heading(vb, "Benchmark")
 	var text := Label.new()
-	text.text = "Vier KIs kämpfen gegeneinander, dazu rückt in Stufen immer mehr Verstärkung an. Gemessen wird, bis wie viele Einheiten das Spiel auf diesem Rechner flüssig bleibt (60 FPS) und bis wie viele es noch spielbar ist (30 FPS).\n\nGemessen wird mit deinen Grafikeinstellungen, nur VSync und Bildraten-Grenze sind währenddessen aus. Das dauert je nach Rechner etwa ein bis drei Minuten. Am besten andere Programme schließen und das Fenster im Vordergrund lassen."
+	text.text = "Sechs KIs kämpfen auf der großen Sechseck-Karte gegeneinander, dazu rückt in Stufen immer mehr Verstärkung an. Gemessen wird, bis wie viele Einheiten das Spiel auf diesem Rechner flüssig bleibt (60 FPS) und bis wie viele es noch spielbar ist (30 FPS).\n\nGemessen wird mit deinen Grafikeinstellungen, nur VSync und Bildraten-Grenze sind währenddessen aus. Das dauert je nach Rechner etwa ein bis drei Minuten. Am besten andere Programme schließen und das Fenster im Vordergrund lassen."
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(text)
 	var last := String(GameSettings.get_or("bench/last", ""))

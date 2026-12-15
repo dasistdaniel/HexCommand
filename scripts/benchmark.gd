@@ -1,6 +1,6 @@
 class_name Benchmark
 extends CanvasLayer
-## Leistungstest: vier KIs kämpfen auf einer festen Karte, die Zahl der Einheiten steigt in Stufen.
+## Leistungstest: sechs KIs kämpfen auf einer festen großen Sechseck-Karte, die Zahl der Einheiten steigt in Stufen.
 ## Gemessen wird, bis wie viele Einheiten das Spiel 60 bzw. 30 Bilder pro Sekunde hält.
 ## Danach läuft das Gefecht ohne weitere Verstärkung hinter dem (ausblendbaren) Ergebnis weiter.
 ##
@@ -12,7 +12,8 @@ extends CanvasLayer
 signal closed
 signal restart
 
-const MAP := Vector2i(60, 44)
+const PLAYERS := 6
+const MAP_SIZE := 2             # Groß, siehe NetProto.SIZES
 const MAP_SEED := 4711
 const START_UNITS := 50
 const MAX_UNITS := 5000
@@ -85,11 +86,13 @@ func _notification(what: int) -> void:
 
 func _build_world() -> void:
 	var players: Array = []
-	for k in 4:
+	for k in PLAYERS:
 		players.append({"name": "KI %d" % (k + 1), "color": Defs.COLORS[k],
 			"faction": k % Defs.FACTIONS.size(), "ai": true, "difficulty": 1})
 	# Siegziel unerreichbar: das Gefecht soll bis zum Ende der Messung laufen
-	game = SimRunner.launch({"w": MAP.x, "h": MAP.y, "seed": MAP_SEED, "win": 1000.0, "players": players})
+	var cfg := NetProto.map_cfg(MAP_SIZE, 1, PLAYERS)
+	cfg.merge({"seed": MAP_SEED, "win": 1000.0, "players": players})
+	game = SimRunner.launch(cfg)
 	add_child(game)
 	sim = game.runner.sim
 	for ai in sim.ais:
@@ -111,7 +114,7 @@ func _build_world() -> void:
 	rig.grid = game.grid
 	rig.dist = 60.0             # so weit weg, wie man im Spiel herauszoomen kann
 	rig.pitch = -1.0
-	rig.focus(Vector3(MAP.x * 0.5 * Defs.HEX_W, 0, MAP.y * 0.5 * Defs.ROW_H))
+	rig.focus(game.grid.map_center())
 
 
 ## Karte von Anfang an aufteilen (jedes Feld an die nächste Basis): so treffen die Fronten
@@ -271,25 +274,28 @@ func unit_count() -> int:
 func _reinforce() -> void:
 	if done:
 		return
-	var have := [0, 0, 0, 0]
+	var have := PackedInt32Array()
+	have.resize(PLAYERS)
+	var total := 0
 	for e in sim.ents.values():
 		if e.kind == "unit":
 			have[e.owner_id] += 1
+			total += 1
 		elif e.type == "bauhof":
 			e.hp = e.max_hp   # niemand scheidet aus, sonst bricht die Last weg
-	var missing: int = _target - (have[0] + have[1] + have[2] + have[3])
+	var missing: int = _target - total
 	if missing <= 0:
 		return
 	if _own.is_empty() or sim.time - _own_t > 2.0:
 		_own_t = sim.time
-		_own = [[], [], [], []]
+		_own = range(PLAYERS).map(func(_p): return [])
 		for i in sim.grid.n:
 			var o := sim.grid.tile_owner[i]
 			if o >= 0 and sim.grid.walkable(i):
 				_own[o].append(i)
 	for k in mini(missing, maxi(SPAWN_PER_STEP, _target / 120)):
 		var pid := 0
-		for p in range(1, 4):
+		for p in range(1, PLAYERS):
 			if have[p] < have[pid]:
 				pid = p
 		have[pid] += 1
@@ -406,7 +412,7 @@ func summary() -> String:
 static func settings_text() -> String:
 	var sz := DisplayServer.window_get_size()
 	var aa: String = ["aus", "2×", "4×"][clampi(int(GameSettings.get_v("video/msaa")), 0, 2)]
-	return "%d×%d, 3D-Auflösung %d %%, Schatten %s, Kantenglättung %s\n%s, %s" % [sz.x, sz.y,
+	return "%d KIs auf großer Sechseck-Karte, %d×%d, 3D-Auflösung %d %%, Schatten %s, Kantenglättung %s\n%s, %s" % [PLAYERS, sz.x, sz.y,
 		int(GameSettings.get_v("video/scale")), "an" if GameSettings.get_v("video/shadows") else "aus", aa,
 		RenderingServer.get_video_adapter_name(), OS.get_processor_name()]
 

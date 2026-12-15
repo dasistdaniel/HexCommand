@@ -9,6 +9,7 @@ var game: GameState
 var pid: int
 var rng := RandomNumberGenerator.new()
 var _t := 0.0
+var _taste: Array = []        # Gegner -> Zufallszahl 0..1, siehe _enemy_base()
 var _def_t := 0.0
 var _step := 0                # nächster Teil der Planung: 0 Bauen, 1 Produktion, 2 Armee
 var _idle: Array = []         # untätige Einheiten, die noch ein Ziel brauchen
@@ -22,6 +23,8 @@ func _init(g: GameState, player_id: int) -> void:
 	pid = player_id
 	rng.randomize()
 	_t = 1.0 + player_id * 0.3
+	for k in g.players.size():
+		_taste.append(rng.randf())
 	for i in g.grid.n:
 		if g.grid.resource[i] == 1:
 			_resources.append(i)
@@ -71,11 +74,27 @@ func _my_buildings(type: String = "") -> Array:
 	return out
 
 
+## Bauhof des nächsten Gegners, -1 = keiner. Bei gleichem Abstand entscheidet eine feste Vorliebe je
+## Spiel, sonst hätten es bei mehreren KIs alle auf denselben Spieler abgesehen.
 func _enemy_base() -> int:
-	for e in game.ents.values():
-		if e.kind == "building" and not game.allied(e.owner_id, pid) and e.type == "bauhof":
-			return e.hex
-	return -1
+	var bases: Array = []
+	var mine: Array = []
+	for e: Entity in game.ents.values():
+		if e.type == "bauhof":
+			if e.owner_id == pid:
+				mine.append(e.hex)
+			elif not game.allied(e.owner_id, pid):
+				bases.append(e)
+	var best := -1
+	var best_s := INF
+	for b: Entity in bases:
+		var s: float = _taste[b.owner_id]
+		if not mine.is_empty():
+			s += game.grid.dist(mine[0], b.hex)
+		if s < best_s:
+			best_s = s
+			best = b.hex
+	return best
 
 
 # ---------------------------------------------------------------- Basisbau

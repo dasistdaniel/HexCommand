@@ -24,7 +24,8 @@ const T_PLAIN := 0
 const T_FOREST := 1
 const T_MOUNTAIN := 2
 const T_WATER := 3
-const TERRAIN_NAMES := ["Ebene", "Wald", "Berg", "Wasser"]
+const T_VOID := 4                   # gehört nicht zur Karte (Ecken des Rasters bei Sechseck-Karten)
+const TERRAIN_NAMES := ["Ebene", "Wald", "Berg", "Wasser", ""]
 
 const FACTIONS := ["Allianz", "Kollektiv"]
 const COLOR_NAMES := ["Blau", "Rot", "Grün", "Gelb", "Orange", "Lila", "Türkis", "Weiß"]

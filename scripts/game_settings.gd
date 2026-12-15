@@ -11,7 +11,10 @@ const DEFAULTS := {
 	"video/shadows": true, "video/msaa": 2, "video/fps": 3, "video/scale": 100,
 	"game/edge_scroll": true, "game/cam_speed": 100,
 	"single/fac": 0, "single/color": 0, "single/size": 1, "single/win": 2,
-	"single/ai_n": 0, "single/diff": 1, "single/ai_fac": 0,
+	# mode: 0 = selbst spielen, 1 = KI gegen KI · shape: siehe NetProto.SHAPE_NAMES
+	# slots: ein Eintrag je Spieler, siehe MainMenu._load_slots
+	"single/mode": 0, "single/shape": 0, "single/slots": [],
+	"single/ai_n": 0, "single/diff": 1, "single/ai_fac": 0,   # alte Auswahl, nur noch zum Übernehmen
 }
 
 static var _cfg: ConfigFile

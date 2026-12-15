@@ -11,7 +11,7 @@ var state := "lobby"            # "lobby" oder "game"
 var members := {}               # Peer -> true (alle Menschen im Raum)
 ## Plätze: {peer, name, color, faction, team, ready, ai, diff}; peer 0 = KI
 var slots: Array = []
-var settings := {"size": 1, "win": 2}
+var settings := {"size": 1, "shape": 0, "win": 2}
 var admin := 0                  # Peer, der Einstellungen ändern und starten darf
 var game: GameState
 var pid_of := {}                # Peer -> Spieler-ID im laufenden Spiel
@@ -250,6 +250,7 @@ func _lobby_cmd(from: int, type: String, d: Dictionary) -> void:
 		"settings":
 			if is_admin:
 				settings["size"] = clampi(int(d.get("size", settings["size"])), 0, NetProto.SIZES.size() - 1)
+				settings["shape"] = clampi(int(d.get("shape", settings["shape"])), 0, NetProto.SHAPE_NAMES.size() - 1)
 				settings["win"] = clampi(int(d.get("win", settings["win"])), 0, NetProto.WINS.size() - 1)
 				for s in slots:
 					if not s["ai"]:
@@ -287,8 +288,7 @@ func _free_color() -> int:
 
 
 func _game_team(k: int) -> int:
-	var t: int = slots[k]["team"]
-	return t - 1 if t > 0 else 10 + k   # „allein“: eigenes Team
+	return NetProto.game_team(slots[k]["team"], k)
 
 
 func _start_problem(from: int) -> String:
@@ -308,7 +308,6 @@ func _start_problem(from: int) -> String:
 # ---------------------------------------------------------------- Spiel
 
 func _start_game() -> void:
-	var sz: Vector2i = NetProto.SIZES[settings["size"]]
 	var players: Array = []
 	pid_of.clear()
 	for k in slots.size():
@@ -317,7 +316,8 @@ func _start_game() -> void:
 			"ai": s["ai"], "difficulty": s["diff"], "team": _game_team(k)})
 		if not s["ai"]:
 			pid_of[s["peer"]] = k
-	cfg = {"w": sz.x, "h": sz.y, "seed": randi(), "win": NetProto.WINS[settings["win"]], "players": players}
+	cfg = NetProto.map_cfg(settings["size"], settings["shape"], slots.size())
+	cfg.merge({"seed": randi(), "win": NetProto.WINS[settings["win"]], "players": players})
 	game = GameState.new()
 	add_child(game)
 	game.setup(cfg)
@@ -337,7 +337,7 @@ func _start_game() -> void:
 		tokens[tk] = pid_of[pr]
 		server._send(pr, ["start", {"cfg": cfg, "pid": pid_of[pr], "token": tk}])
 	server.rooms_dirty = true
-	print("[Server] Raum „%s“: Spiel gestartet, %d Spieler, Karte %dx%d" % [room_name, players.size(), sz.x, sz.y])
+	print("[Server] Raum „%s“: Spiel gestartet, %d Spieler, Karte %dx%d" % [room_name, players.size(), cfg["w"], cfg["h"]])
 
 
 func _peers_for(player_id: int) -> Array:

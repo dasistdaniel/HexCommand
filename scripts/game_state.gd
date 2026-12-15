@@ -23,6 +23,7 @@ var win_percent := 60.0
 var walkable_total := 1
 var running := false
 var paused := false
+var speed := 1.0               # Spieltempo (Zuschauer bei KI gegen KI: 1, 2 oder 4)
 var winner := -1               # Siegerteam
 var time := 0.0
 ## Mehrspieler-Client: keine eigene Simulation, Zustand kommt vom Server (NetClient.apply_snapshot)
@@ -62,7 +63,8 @@ func setup(cfg: Dictionary) -> void:
 
 	grid = HexGrid.new(cfg["w"], cfg["h"])
 	var pcfgs: Array = cfg["players"]
-	var starts: Array = MapGen.generate(grid, cfg["seed"], pcfgs.size())
+	var starts: Array = MapGen.generate_hex(grid, cfg["seed"], pcfgs.size()) if cfg.get("hex", false) \
+		else MapGen.generate(grid, cfg["seed"], pcfgs.size())
 	grid.setup_astar()
 	win_percent = cfg["win"]
 	walkable_total = 0
@@ -79,6 +81,7 @@ func setup(cfg: Dictionary) -> void:
 		_next_group += 1
 		if pc["ai"]:
 			var diff: int = pc.get("difficulty", 1)
+			p.difficulty = diff
 			p.income_mult = [0.75, 1.0, 1.3][diff]
 			p.speed_mult = [0.8, 1.0, 1.25][diff]
 		players.append(p)
@@ -123,7 +126,8 @@ func submit_command(cmd: Dictionary) -> void:
 func _process(delta: float) -> void:
 	if not running or paused or remote or runner != null:
 		return
-	_acc += minf(delta, 1.0)
+	delta = minf(delta, 1.0) * speed
+	_acc += delta
 	while running:
 		if not _busy:
 			if _acc < Defs.TICK:
@@ -251,6 +255,8 @@ func allied(a: int, b: int) -> bool:
 
 
 func is_visible_to(e: Entity, pid: int) -> bool:
+	if pid < 0:
+		return true   # Zuschauer
 	if allied(e.owner_id, pid):
 		return true
 	var p: PlayerState = players[pid]
@@ -762,7 +768,10 @@ func _free_hex_near(center_hex: int, slots: int) -> int:
 		head += 1
 		if grid.walkable(c) and grid.occ[c] + slots <= Defs.HEX_CAPACITY:
 			return c
-		for nb in grid.nbs[c]:
+		# zuerst zur Kartenmitte hin: eine feste Himmelsrichtung wäre für manche Startplätze
+		# die Front und für andere der Kartenrand
+		var around := grid.nbs_inward(c) if c == center_hex else Array(grid.nbs[c])
+		for nb in around:
 			if not seen.has(nb) and grid.terrain_ok(nb):
 				seen[nb] = true
 				queue.append(nb)

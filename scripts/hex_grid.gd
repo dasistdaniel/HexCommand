@@ -113,6 +113,8 @@ func top_y(i: int) -> float:
 
 func _calc_top_y(i: int) -> float:
 	match terrain[i]:
+		Defs.T_VOID:
+			return 0.0
 		Defs.T_WATER:
 			return 0.06
 		Defs.T_MOUNTAIN:
@@ -120,10 +122,32 @@ func _calc_top_y(i: int) -> float:
 	return 0.2 + height[i] * Defs.HEIGHT_STEP
 
 
+func map_center() -> Vector3:
+	return Vector3(w * Defs.HEX_W * 0.5, 0.0, h * Defs.ROW_H * 0.5)
+
+
+## Nachbarfelder von i, die zur Kartenmitte hin zuerst. Von gleich nahen kommt das im Uhrzeigersinn
+## zuerst: so ist die Reihenfolge an allen gedrehten Startplätzen dieselbe.
+func nbs_inward(i: int) -> Array:
+	var mid := Vector2(px[0] + px[n - 1], pz[0] + pz[n - 1]) * 0.5
+	if terrain[0] == Defs.T_VOID:   # Sechseck-Karte
+		var m := idx(w >> 1, h >> 1)
+		mid = Vector2(px[m], pz[m])
+	var here := Vector2(px[i], pz[i])
+	var to_mid := mid - here
+	var keyed: Array = []
+	for j in nbs[i]:
+		var at := Vector2(px[j], pz[j])
+		keyed.append([snappedf(at.distance_to(mid), 0.01) - signf(snappedf(to_mid.cross(at - here), 0.01)) * 0.001, j])
+	keyed.sort()
+	return keyed.map(func(k): return k[1])
+
+
 func center(i: int) -> Vector3:
 	return Vector3(px[i], top_y(i), pz[i])
 
 
+## Feld an einer Weltposition, -1 = außerhalb der Karte
 func pick(x: float, z: float) -> int:
 	var q := sqrt(3.0) / 3.0 * x - z / 3.0
 	var r := 2.0 / 3.0 * z
@@ -138,7 +162,8 @@ func pick(x: float, z: float) -> int:
 		rq = -rr - rs
 	elif dr > ds:
 		rr = -rq - rs
-	return from_cube(int(rq), int(rr))
+	var i := from_cube(int(rq), int(rr))
+	return -1 if i >= 0 and terrain[i] == Defs.T_VOID else i
 
 
 func terrain_ok(i: int) -> bool:

@@ -171,7 +171,7 @@ func _setup_environment() -> void:
 
 # ---------------------------------------------------------------- Spiel aufbauen
 
-## Einzelspiel gegen die KI
+## Einzelspiel gegen die KI oder, mit "watch", KI gegen KI zum Zuschauen
 func start_game(cfg: Dictionary) -> void:
 	stop_demo()
 	last_cfg = cfg.duplicate(true)
@@ -182,7 +182,7 @@ func start_game(cfg: Dictionary) -> void:
 		game = GameState.new()
 		add_child(game)
 		game.setup(cfg)
-	_build_world(0)
+	_build_world(-1 if cfg.get("watch", false) else 0)
 
 
 ## Einzelspiel: dieselbe Karte mit denselben Gegnern von vorn
@@ -209,10 +209,12 @@ func start_net_game(cfg: Dictionary, pid: int) -> void:
 	hud.attach_net(client)
 
 
+## pid -1 = Zuschauer: sieht alles, kann aber nichts befehlen
 func _build_world(pid: int) -> void:
 	view = WorldView.new()
+	view.spectator = pid < 0
 	add_child(view)
-	view.setup(game, pid)
+	view.setup(game, maxi(pid, 0))
 	rig = CameraRig.new()
 	add_child(rig)
 	rig.grid = game.grid
@@ -227,6 +229,10 @@ func _build_world(pid: int) -> void:
 
 
 func _focus_base(pid: int) -> void:
+	if pid < 0:
+		rig.dist = 45.0
+		rig.focus(game.grid.map_center())
+		return
 	if game.remote:
 		# Gebäude kommen erst mit dem ersten Snapshot: kurz warten
 		for k in 60:

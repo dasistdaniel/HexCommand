@@ -153,6 +153,8 @@ func attach(g: GameState, r: CameraRig, player_id: int) -> void:
 
 
 func _on_game_over(team: int) -> void:
+	if pid < 0:
+		return   # Zuschauer
 	_on_announce(pid, "victory" if team == game.players[pid].team else "defeat", -1)
 
 

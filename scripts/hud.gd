@@ -9,7 +9,7 @@ var squad_slots: Array = []
 var prod_squad_opt: OptionButton
 var game: GameState
 var input: InputController
-var pid := 0
+var pid := 0                  # -1 = Zuschauer (KI gegen KI)
 
 var root: Control
 var menu: Control
@@ -65,6 +65,9 @@ var _pause_main: Control
 var _pause_settings: Control
 var _pause_panel: SettingsPanel
 var _was_paused := false
+var _speed_btns: Dictionary = {}  # Zuschauer: Tempo -> Knopf, 0 = Pause
+var _watch_rows: Array = []      # Zuschauer: je Spieler [Name, Karte, Einheiten, Einkommen]
+var _show_teams := false         # Teamnummern anzeigen
 var _key_texts: Array = []       # [Control, Text mit %s, Aktion]: zeigt die aktuelle Taste
 
 
@@ -207,6 +210,10 @@ func attach(g: GameState, inp: InputController, player_id: int) -> void:
 	game.message.connect(_on_message)
 	game.game_over.connect(_on_game_over)
 	game.announce.connect(_on_announce)
+	var team_ids := {}
+	for p in game.players:
+		team_ids[p.team] = true
+	_show_teams = game.remote or team_ids.size() < game.players.size()
 
 	overlay = Control.new()
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -215,9 +222,12 @@ func attach(g: GameState, inp: InputController, player_id: int) -> void:
 	root.add_child(overlay)
 
 	_build_top_bar()
-	_build_build_panel()
+	if pid < 0:
+		_build_watch_panel()
+	else:
+		_build_build_panel()
+		_build_squad_bar()
 	_build_minimap()
-	_build_squad_bar()
 	_build_selection_panel()
 
 	# Warnbanner und Meldungen oben in der Mitte
@@ -240,7 +250,8 @@ func attach(g: GameState, inp: InputController, player_id: int) -> void:
 	msg_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(msg_box)
 
-	_set_cat("bld")
+	if pid >= 0:
+		_set_cat("bld")
 
 
 func _hud_button(text: String, tip := "", toggle := false) -> Button:
@@ -279,26 +290,33 @@ func _build_top_bar() -> void:
 	top_box = HBoxContainer.new()
 	top_box.add_theme_constant_override("separation", 16)
 	top.add_child(top_box)
-	credits_label = UiStyle.label("", 20, UiStyle.GOLD)
-	credits_label.custom_minimum_size = Vector2(84, 0)
-	top_box.add_child(credits_label)
-	income_label = UiStyle.label("", 0, UiStyle.GREEN)
-	top_box.add_child(income_label)
-	stats_label = UiStyle.label("", 13, UiStyle.DIM)
-	stats_label.tooltip_text = "Deine Felder · davon Rohstofffelder · deine Einheiten"
-	stats_label.mouse_filter = Control.MOUSE_FILTER_STOP
-	top_box.add_child(stats_label)
+	if pid < 0:
+		top_box.add_child(UiStyle.label("KI gegen KI", 18, UiStyle.GOLD))
+	else:
+		credits_label = UiStyle.label("", 20, UiStyle.GOLD)
+		credits_label.custom_minimum_size = Vector2(84, 0)
+		top_box.add_child(credits_label)
+		income_label = UiStyle.label("", 0, UiStyle.GREEN)
+		top_box.add_child(income_label)
+		stats_label = UiStyle.label("", 13, UiStyle.DIM)
+		stats_label.tooltip_text = "Deine Felder · davon Rohstofffelder · deine Einheiten"
+		stats_label.mouse_filter = Control.MOUSE_FILTER_STOP
+		top_box.add_child(stats_label)
 	share_bar = Control.new()
 	share_bar.custom_minimum_size = Vector2(160, 14)
 	share_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	share_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	share_bar.tooltip_text = "Kartenanteil: dein Team von links, Gegner von rechts. Gestrichelt: Siegziel."
+	share_bar.tooltip_text = "Kartenanteil: dein Team von links, Gegner von rechts. Gestrichelt: Siegziel." if pid >= 0 \
+		else "Kartenanteil aller Spieler, Verbündete nebeneinander"
 	share_bar.draw.connect(_draw_share)
 	top_box.add_child(share_bar)
-	for p in game.players:
-		var l := UiStyle.label("", 13, p.color.lightened(0.3))
-		top_box.add_child(l)
-		bars.append(l)
+	if pid >= 0:   # Zuschauer haben dafür die Tabelle rechts
+		for p in game.players:
+			var l := UiStyle.label("", 13, p.color.lightened(0.3))
+			l.tooltip_text = p.pname
+			l.mouse_filter = Control.MOUSE_FILTER_STOP
+			top_box.add_child(l)
+			bars.append(l)
 	top_box.add_child(UiStyle.label("Ziel %d %%" % int(game.win_percent), 13, UiStyle.GOLD))
 	clock_label = UiStyle.label("0:00", 13, UiStyle.DIM)
 	top_box.add_child(clock_label)
@@ -313,6 +331,14 @@ func _draw_share() -> void:
 	var w := share_bar.size.x
 	var h := share_bar.size.y
 	share_bar.draw_rect(Rect2(0, 0, w, h), Color(0.16, 0.2, 0.25))
+	if pid < 0:
+		var ps := game.players.duplicate()
+		ps.sort_custom(func(a, b): return a.team < b.team or (a.team == b.team and a.id < b.id))
+		var x := 0.0
+		for p in ps:
+			share_bar.draw_rect(Rect2(x, 0, w * p.percent / 100.0, h), p.color)
+			x += w * p.percent / 100.0
+		return
 	var my_team: int = game.players[pid].team
 	var left := 0.0
 	var right := w
@@ -334,6 +360,116 @@ func _draw_share() -> void:
 	while y < h + 3.0:
 		share_bar.draw_line(Vector2(gx, y), Vector2(gx, minf(y + 3.0, h + 3.0)), UiStyle.GOLD, 2.0)
 		y += 5.0
+
+
+# ---------------------------------------------------------------- Zuschauer (KI gegen KI)
+
+func _build_watch_panel() -> void:
+	var side := PanelContainer.new()
+	side.add_theme_stylebox_override("panel", UiStyle.panel())
+	side.anchor_left = 1.0
+	side.anchor_right = 1.0
+	side.offset_left = -330
+	side.offset_right = -8
+	side.offset_top = 48
+	root.add_child(side)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	side.add_child(vb)
+	var speeds := HBoxContainer.new()
+	speeds.add_theme_constant_override("separation", 4)
+	vb.add_child(speeds)
+	for s in [0, 1, 2, 4]:
+		var b := _hud_button("%d×" % s, "Spieltempo (Taste %d)" % s, true)
+		if s == 0:
+			b.tooltip_text = "Anhalten und weiter"
+			_key_text(b, "Pause (%s)", "pause")
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(set_speed.bind(s))
+		speeds.add_child(b)
+		_speed_btns[s] = b
+	var g := GridContainer.new()
+	g.columns = 4
+	g.add_theme_constant_override("h_separation", 10)
+	g.add_theme_constant_override("v_separation", 4)
+	vb.add_child(g)
+	for h in ["Spieler", "Karte", "Einheiten", "Einkommen"]:
+		var l := UiStyle.label(h, 12, UiStyle.DIM)
+		if h != "Spieler":
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		g.add_child(l)
+	for p in game.players:
+		var nb := _hud_button(_tag(p) + p.pname, "%s · KI %s\nKlick: Kamera zur Basis" % [
+			Defs.FACTIONS[p.faction], NetProto.DIFF_NAMES[p.difficulty]])
+		nb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		nb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for c in ["font_color", "font_hover_color"]:
+			nb.add_theme_color_override(c, p.color.lightened(0.3))
+		nb.pressed.connect(_focus_player.bind(p.id))
+		g.add_child(nb)
+		var row: Array = [nb]
+		for k in 3:
+			var l := UiStyle.label("", 13)
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			g.add_child(l)
+			row.append(l)
+		_watch_rows.append(row)
+	vb.add_child(HSeparator.new())
+	tile_label = UiStyle.label("", 13, Color(0.8, 0.85, 0.9))
+	tile_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tile_label.custom_minimum_size = Vector2(240, 60)
+	vb.add_child(tile_label)
+
+
+func _update_watch() -> void:
+	var units := PackedInt32Array()
+	units.resize(game.players.size())
+	for e in game.ents.values():
+		if e.kind == "unit":
+			units[e.owner_id] += 1
+	for p in game.players:
+		var row: Array = _watch_rows[p.id]
+		row[1].text = "%d %%" % roundi(p.percent)
+		row[2].text = str(units[p.id]) if p.alive else "besiegt"
+		row[3].text = "+%d/s" % roundi(p.income) if p.alive else ""
+		row[0].modulate.a = 1.0 if p.alive else 0.5
+	for s in _speed_btns.keys():
+		_speed_btns[s].set_pressed_no_signal(game.paused if s == 0 else (not game.paused and int(game.speed) == s))
+
+
+## Tempo für Zuschauer: 0 = anhalten bzw. weiter, sonst 1-, 2- oder 4-fach
+func set_speed(s: int) -> void:
+	if s == 0:
+		game.paused = not game.paused
+	else:
+		game.paused = false
+		game.speed = s
+	_snd("select")
+
+
+## Tasten beim Zuschauen; true = hier erledigt
+func spectator_key(k: InputEventKey) -> bool:
+	if k.keycode in [KEY_1, KEY_2, KEY_4]:
+		set_speed(int(k.keycode - KEY_0))
+		return true
+	return (k.keycode >= KEY_1 and k.keycode <= KEY_9) or Keys.is_action(k, "stop") or Keys.is_action(k, "deploy")
+
+
+func _focus_player(id: int) -> void:
+	var at: Entity = null
+	for e in game.ents.values():
+		if e.owner_id == id and (at == null or e.type == "bauhof"):
+			at = e
+			if e.type == "bauhof":
+				break
+	if at != null:
+		input.rig.dist = minf(input.rig.dist, 20.0)
+		input.rig.focus(at.pos)
+
+
+## Teamnummer vor dem Namen, wenn es Teams gibt
+func _tag(p: PlayerState) -> String:
+	return "T%d " % (p.team + 1) if p.team < 10 and _show_teams else ""
 
 
 # ---------------------------------------------------------------- Baumenü rechts
@@ -457,6 +593,14 @@ func _on_item_input(event: InputEvent, item: String) -> void:
 func _process(_delta: float) -> void:
 	if game == null:
 		return
+	pause_label.visible = game.paused
+	clock_label.text = "%d:%02d" % [int(game.time) / 60, int(game.time) % 60]
+	share_bar.queue_redraw()
+	overlay.queue_redraw()
+	if pid < 0:
+		_update_watch()
+		_update_info(null)
+		return
 	var p: PlayerState = game.players[pid]
 	var units := 0
 	for e in game.ents.values():
@@ -465,21 +609,18 @@ func _process(_delta: float) -> void:
 	credits_label.text = "%d $" % int(p.credits)
 	income_label.text = "+%.1f/s" % p.income
 	stats_label.text = "Felder %d · Rohstoffe %d · Einheiten %d" % [p.tiles, p.res_tiles, units]
-	pause_label.visible = game.paused
-	clock_label.text = "%d:%02d" % [int(game.time) / 60, int(game.time) % 60]
+	# viele Spieler auf schmalem Bildschirm: nur die Anteile in Spielerfarbe, Namen im Tooltip
+	var short := game.players.size() > 4 and root.size.x < 1900.0
 	for k in game.players.size():
 		var pl: PlayerState = game.players[k]
-		var tag := "T%d " % (pl.team + 1) if pl.team < 10 and game.remote else ""
 		var st := " (weg)" if pl.left else (" (getrennt, %d s)" % ceili(pl.away_t) if pl.away_t > 0.0 else "")
-		bars[k].text = "%s%s %d %%%s" % [tag, pl.pname, roundi(pl.percent), st]
-	share_bar.queue_redraw()
+		bars[k].text = "%s%s %d %%%s" % [_tag(pl), "" if short and pl.id != pid else pl.pname, roundi(pl.percent), st]
 	alert_panel.visible = Time.get_ticks_msec() < _alert_until
 	for item in item_buttons.keys():
 		_update_item_button(p, item)
 	_update_queue_label(p)
 	_update_info(p)
 	_update_squads(p)
-	overlay.queue_redraw()
 
 
 func _update_item_button(p: PlayerState, item: String) -> void:
@@ -610,6 +751,7 @@ func _build_selection_panel() -> void:
 		auto_buttons.append(b)
 
 
+## p = null: Zuschauer
 func _update_info(p: PlayerState) -> void:
 	var sel: Array = []
 	for id in input.view.selected.keys():
@@ -667,7 +809,7 @@ func _update_info(p: PlayerState) -> void:
 			auto_buttons[k].set_pressed_no_signal(k == mode)
 
 	var hx := input.hover_hex
-	if hx < 0 or p.explored[hx] == 0:
+	if hx < 0 or (p != null and p.explored[hx] == 0):
 		tile_label.text = ""
 		return
 	var g := game.grid
@@ -701,6 +843,7 @@ func _build_minimap() -> void:
 	minimap.setup(game, input.view, input.rig, input, pid, 240.0)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
+	row.visible = pid >= 0
 	vb.add_child(row)
 	var home := _hud_button("", "Kamera zum Bauhof")
 	_key_text(home, "Basis (%s)", "base")
@@ -715,11 +858,14 @@ func _build_minimap() -> void:
 	mm_panel.anchor_top = 1.0
 	mm_panel.anchor_bottom = 1.0
 	mm_panel.offset_left = 8
-	mm_panel.offset_top = -minimap.custom_minimum_size.y - 62
+	mm_panel.offset_top = -minimap.custom_minimum_size.y - (62 if pid >= 0 else 26)
 	mm_panel.offset_bottom = -8
 
 
 func jump_to_base() -> void:
+	if pid < 0:
+		input.rig.focus(game.grid.map_center())
+		return
 	for e in game.ents.values():
 		if e.owner_id == pid and e.type == "bauhof":
 			input.rig.focus(e.pos)
@@ -811,10 +957,31 @@ func _on_message(player_id: int, text: String) -> void:
 
 func _on_game_over(winner_team: int) -> void:
 	close_pause_menu()
+	if pid < 0:
+		_watch_over(winner_team)
+		return
 	var won: bool = winner_team == game.players[pid].team
 	var secs := int(game.time)
 	_end_screen("SIEG!" if won else "NIEDERLAGE", Color(0.4, 1, 0.4) if won else Color(1, 0.35, 0.3),
 		"Spieldauer %d:%02d" % [secs / 60, secs % 60], "Zurück zur Lobby" if game.remote else "Neues Spiel", true)
+
+
+func _watch_over(winner_team: int) -> void:
+	var names: Array = []
+	var col := Color.WHITE
+	for p in game.players:
+		if p.team == winner_team:
+			if names.is_empty():
+				col = p.color.lightened(0.2)
+			names.append(p.pname)
+	var secs := int(game.time)
+	var title := "UNENTSCHIEDEN"
+	if names.size() == 1:
+		title = "%s GEWINNT" % names[0]
+	elif names.size() > 1:
+		title = "TEAM %d GEWINNT" % (winner_team + 1)
+	var who := ", ".join(names) + " · " if names.size() > 1 else ""
+	_end_screen(title, col, "%sSpieldauer %d:%02d" % [who, secs / 60, secs % 60], "Neues Spiel", true)
 
 
 ## Tabelle: eine Zeile pro Spieler

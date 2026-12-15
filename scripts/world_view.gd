@@ -208,10 +208,13 @@ func _build_terrain() -> void:
 	rng.seed = 4242
 	for i in grid.n:
 		var top := grid.top_y(i)
-		terrain_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(1, top, 1)), Vector3(grid.px[i], 0, grid.pz[i])))
+		var wide := 1.0 if grid.terrain[i] != Defs.T_VOID else 0.001   # nicht Teil der Karte: unsichtbar klein
+		terrain_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(wide, maxf(top, 0.001), wide)), Vector3(grid.px[i], 0, grid.pz[i])))
 		var v := rng.randf_range(-0.03, 0.03)
 		var c: Color
 		match grid.terrain[i]:
+			Defs.T_VOID:
+				c = Color.BLACK
 			Defs.T_WATER:
 				c = Color(0.13, 0.27 + v, 0.36)
 			Defs.T_MOUNTAIN:

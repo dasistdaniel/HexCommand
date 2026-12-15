@@ -184,10 +184,11 @@ func pump(delta: float) -> void:
 	if _thread == null:
 		_thread = Thread.new()
 		_thread.start(_loop)
+	delta = minf(delta, 1.0) * mirror.speed
 	var live := mirror.running and not mirror.paused
 	var add := 0
 	if live:
-		_acc += minf(delta, 1.0)
+		_acc += delta
 		add = int(_acc / Defs.TICK)
 		_acc -= add * Defs.TICK
 	_mx.lock()

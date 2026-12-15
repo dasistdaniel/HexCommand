@@ -7,6 +7,7 @@ var pname := ""
 var color := Color.WHITE
 var faction := 0
 var is_ai := false
+var difficulty := 1    # nur KI: siehe NetProto.DIFF_NAMES
 var credits := 0.0
 var income := 0.0
 var income_mult := 1.0

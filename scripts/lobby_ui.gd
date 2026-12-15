@@ -484,6 +484,8 @@ func _on_lobby(lb: Dictionary) -> void:
 		c.queue_free()
 	var st: Dictionary = lb.get("settings", {})
 	_setting("Karte", "size", NetProto.SIZE_NAMES, int(st.get("size", 1)), admin)
+	var must_hex := slots.size() > NetProto.RECT_PLAYERS   # so viele passen nur auf ein Sechseck
+	_setting("Form", "shape", NetProto.SHAPE_NAMES, 1 if must_hex else int(st.get("shape", 0)), admin and not must_hex)
 	_setting("Siegziel", "win", NetProto.WINS.map(func(w): return "%d %%" % int(w)), int(st.get("win", 2)), admin)
 
 	ready_btn.visible = not admin
@@ -499,7 +501,7 @@ func _slot_opt(k: int, key: String, items: Array, sel: int, editable: bool, used
 	for i in items.size():
 		ob.add_item(items[i])
 		if key == "color":
-			ob.set_item_icon(i, _swatch(Defs.COLORS[i]))
+			ob.set_item_icon(i, swatch(Defs.COLORS[i]))
 			if used.has(i) and i != sel:
 				ob.set_item_disabled(i, true)
 	ob.select(sel)
@@ -528,7 +530,7 @@ func _linkify(text: String) -> String:
 	return re.sub(t, "[url=$0][color=#8cc8ff][u]$0[/u][/color][/url]", true)
 
 
-func _swatch(c: Color) -> ImageTexture:
+static func swatch(c: Color) -> ImageTexture:
 	var img := Image.create(14, 14, false, Image.FORMAT_RGBA8)
 	img.fill(c)
 	return ImageTexture.create_from_image(img)
