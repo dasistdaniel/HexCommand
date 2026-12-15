@@ -26,9 +26,7 @@ var astar := AStar2D.new()
 var _tops := PackedFloat32Array()     # Höhen und Tempo je Feld, fest sobald die Karte steht
 var _speeds := PackedFloat32Array()
 const CACHE_RADIUS := 12
-const RING_CACHE := 20
 var _radius_cache: Array = []         # Radius -> Feld -> Felder im Umkreis
-var _ring_cache: Array = []           # Abstand -> Feld -> Felder mit genau diesem Abstand
 var _wide_cache: Dictionary = {}       # große Umkreise: nur die zuletzt gebrauchten
 
 
@@ -61,8 +59,6 @@ func _init(width: int, hgt: int) -> void:
 	empty.resize(n)
 	for k in CACHE_RADIUS + 1:
 		_radius_cache.append(empty.duplicate())
-	for k in RING_CACHE + 1:
-		_ring_cache.append(empty.duplicate())
 	for row in h:
 		for col in w:
 			var i := row * w + col
@@ -156,33 +152,6 @@ func _calc_speed_factor(i: int) -> float:
 	if height[i] > 0:
 		f *= 0.85
 	return f
-
-
-## Felder mit genau diesem Abstand (leer, sobald der Ring ganz außerhalb der Karte liegt)
-func ring(i: int, radius: int) -> PackedInt32Array:
-	if radius > RING_CACHE:
-		return _calc_ring(i, radius)
-	var c: Array = _ring_cache[radius]
-	if c[i] == null:
-		c[i] = _calc_ring(i, radius)
-	return c[i]
-
-
-func _calc_ring(i: int, radius: int) -> PackedInt32Array:
-	var out := PackedInt32Array()
-	if radius == 0:
-		out.append(i)
-		return out
-	var q := cq[i] - radius
-	var r := cr[i] + radius
-	for dir in [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]]:
-		for k in radius:
-			var j := from_cube(q, r)
-			if j >= 0:
-				out.append(j)
-			q += dir[0]
-			r += dir[1]
-	return out
 
 
 func in_radius(i: int, radius: int) -> PackedInt32Array:

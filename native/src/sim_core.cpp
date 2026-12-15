@@ -251,27 +251,45 @@ int SimCore::free_hex_near(int center_hex, int slots) {
 
 // ---------------------------------------------------------------- Stand des Schritts
 
-void SimCore::rebuild(const Dictionary &ents) {
-	const PackedInt32Array teams = game->get("teams");
+void SimCore::rebuild(const Dictionary &ents, bool full) {
 	for (int hx : used_hexes) {
 		hex_units[hx].clear();
 	}
 	used_hexes.clear();
-	by_id.clear();
-	list.clear();
 	std::fill(hex_teams.begin(), hex_teams.end(), 0);
 	std::fill(block_teams.begin(), block_teams.end(), 0);
+	teams = game->get("teams");
 	if ((int)alarm_t.size() < teams.size()) {
 		alarm_t.resize(teams.size(), -100.0);
 	}
-	const Array all = ents.values();
-	list.reserve(all.size());
-	by_id.reserve(all.size());
-	for (int k = 0; k < all.size(); k++) {
-		Entity *e = as_entity(all[k]);
-		ERR_CONTINUE(e == nullptr || e->hex < 0 || e->hex >= n);
-		list.push_back(Ref<Entity>(e));
-		by_id[e->id] = e;
+	if (!full) {
+		size_t to = 0;
+		for (size_t k = 0; k < list.size(); k++) {
+			if (list[k]->dead) {
+				by_id.erase(list[k]->id);
+			} else {
+				if (to != k) {
+					list[to] = std::move(list[k]);
+				}
+				to++;
+			}
+		}
+		list.resize(to);
+		full = (int64_t)list.size() != ents.size();
+	}
+	if (full) {
+		by_id.clear();
+		list.clear();
+		const Array all = ents.values();
+		for (int k = 0; k < all.size(); k++) {
+			Entity *e = as_entity(all[k]);
+			ERR_CONTINUE(e == nullptr);
+			list.push_back(Ref<Entity>(e));
+			by_id[e->id] = e;
+		}
+	}
+	for (const Ref<Entity> &e : list) {
+		ERR_CONTINUE(e->hex < 0 || e->hex >= n);
 		const int64_t bit = int64_t(1) << teams[e->owner_id];
 		hex_teams[e->hex] |= bit;
 		block_teams[block[e->hex]] |= bit;
@@ -279,7 +297,7 @@ void SimCore::rebuild(const Dictionary &ents) {
 			if (hex_units[e->hex].empty()) {
 				used_hexes.push_back(e->hex);
 			}
-			hex_units[e->hex].push_back(e);
+			hex_units[e->hex].push_back(e.ptr());
 		}
 	}
 	work_n = work_i = 0;
@@ -843,7 +861,6 @@ void SimCore::capture(double dt) {
 
 bool SimCore::enemy_on(int hx, int pid) {
 	ERR_FAIL_INDEX_V(hx, n, false);
-	const PackedInt32Array teams = game->get("teams");
 	if ((hex_teams[hx] & ~(int64_t(1) << teams[pid])) == 0) {
 		return false;
 	}
@@ -859,8 +876,74 @@ bool SimCore::enemy_on(int hx, int pid) {
 	return out;
 }
 
+// ---------------------------------------------------------------- Suchen für die KI
+
+Array SimCore::units(int pid) const {
+	Array out;
+	for (const Ref<Entity> &e : list) {
+		if (!e->dead && !e->is_bld && e->owner_id == pid) {
+			out.push_back(e);
+		}
+	}
+	return out;
+}
+
+Array SimCore::armed_units(int pid) const {
+	Array out;
+	for (const Ref<Entity> &e : list) {
+		if (!e->dead && !e->is_bld && e->armed && e->owner_id == pid) {
+			out.push_back(e);
+		}
+	}
+	return out;
+}
+
+// Dieselbe Bedingung wie AIPlayer._is_idle()
+Array SimCore::idle_units(int pid) {
+	Array out;
+	open();
+	for (const Ref<Entity> &e : list) {
+		if (e->dead || e->is_bld || !e->armed || e->owner_id != pid || !e->order.is_empty() || e->next_hex >= 0 ||
+				!e->path.is_empty()) {
+			continue;
+		}
+		if (e->air || (allied(tile_owner[e->hex], pid) && control[e->hex] >= 100.0f)) {
+			out.push_back(e);
+		}
+	}
+	close();
+	return out;
+}
+
+Array SimCore::buildings(int pid, const String &type) const {
+	Array out;
+	const bool any = type.is_empty();
+	for (const Ref<Entity> &e : list) {
+		if (e->is_bld && !e->dead && (pid < 0 || e->owner_id == pid) && (any || e->type == type)) {
+			out.push_back(e);
+		}
+	}
+	return out;
+}
+
+int SimCore::count_units(int pid, const String &type) const {
+	int out = 0;
+	const bool any = type.is_empty();
+	for (const Ref<Entity> &e : list) {
+		out += !e->dead && !e->is_bld && e->owner_id == pid && (any || e->type == type);
+	}
+	return out;
+}
+
+int SimCore::enemy_air(int pid) const {
+	int out = 0;
+	for (const Ref<Entity> &e : list) {
+		out += !e->dead && e->air && teams[e->owner_id] != teams[pid];
+	}
+	return out;
+}
+
 int SimCore::threat(int pid, int radius) {
-	const PackedInt32Array teams = game->get("teams");
 	const int64_t others = ~(int64_t(1) << teams[pid]);
 	const Entity *first = nullptr;
 	for (const Ref<Entity> &b : list) {
@@ -879,6 +962,79 @@ int SimCore::threat(int pid, int radius) {
 		}
 	}
 	return first ? first->hex : -1;
+}
+
+// Nächste gegnerische Einheit; mit Luftabwehr zählt sie wie 8 Felder weiter weg
+int SimCore::air_prey(int pid, int from) const {
+	ERR_FAIL_INDEX_V(from, n, -1);
+	int best = -1;
+	int best_s = INT32_MAX;
+	for (const Ref<Entity> &e : list) {
+		if (e->dead || e->is_bld || teams[e->owner_id] == teams[pid]) {
+			continue;
+		}
+		const int s = dist(from, e->hex) + (e->aa ? 8 : 0);
+		if (s < best_s) {
+			best_s = s;
+			best = e->hex;
+		}
+	}
+	return best;
+}
+
+// Bestes Feld zum Erobern: nah, gern Rohstoffe, lieber gegnerisch als neutral, mit etwas Zufall.
+// Rohstofffelder werden alle geprüft, die übrigen ringweise von innen nach außen, bis kein weiter
+// entferntes mehr gewinnen kann. claims: Felder, zu denen schon ein Trupp unterwegs ist.
+int SimCore::capture_target(int pid, int from, const PackedInt32Array &resources, const Dictionary &claims,
+		const Ref<RandomNumberGenerator> &rng) {
+	ERR_FAIL_INDEX_V(from, n, -1);
+	ERR_FAIL_COND_V(rng.is_null(), -1);
+	static const double ENEMY_BONUS = 1.5, RESOURCE_BONUS = 6.0, LUCK = 1.5;
+	static const int DIRS[6][2] = { { 1, 0 }, { 1, -1 }, { 0, -1 }, { -1, 0 }, { -1, 1 }, { 0, 1 } };
+	open();
+	int best = -1;
+	double best_s = INFINITY;
+	// Feld i im Abstand d prüfen
+	auto consider = [&](int i, int d, double bonus) {
+		const int own = tile_owner[i];
+		const bool friendly = own >= 0 && allied(own, pid);
+		if ((friendly && control[i] >= 100.0f) || !walkable(i) || claims.has(i)) {
+			return;
+		}
+		double s = d + rng->randf() * LUCK - bonus;
+		if (own >= 0 && !friendly) {
+			s -= ENEMY_BONUS;
+		}
+		if (s < best_s) {
+			best_s = s;
+			best = i;
+		}
+	};
+	for (int i : resources) {
+		consider(i, dist(from, i), RESOURCE_BONUS);
+	}
+	for (int d = 0; d - ENEMY_BONUS < best_s; d++) {
+		bool on_map = false;
+		int q = cq[from] - d, r = cr[from] + d;
+		for (int k = 0; k < std::max(1, 6 * d); k++) {
+			const int i = from_cube(q, r);
+			if (i >= 0) {
+				on_map = true;
+				if (resource[i] != 1) {
+					consider(i, d, 0.0);
+				}
+			}
+			if (d > 0) {
+				q += DIRS[k / d][0];
+				r += DIRS[k / d][1];
+			}
+		}
+		if (!on_map) {
+			break;
+		}
+	}
+	close();
+	return best;
 }
 
 // ---------------------------------------------------------------- Anzeige
@@ -947,7 +1103,7 @@ void SimCore::apply(const Dictionary &ents, const Dictionary &frame, int from, i
 
 void SimCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("setup", "game", "grid", "consts", "slots_inf", "slots_veh"), &SimCore::setup);
-	ClassDB::bind_method(D_METHOD("rebuild", "ents"), &SimCore::rebuild);
+	ClassDB::bind_method(D_METHOD("rebuild", "ents", "full"), &SimCore::rebuild);
 	ClassDB::bind_method(D_METHOD("add", "entity"), &SimCore::add);
 	ClassDB::bind_method(D_METHOD("building_counts", "player_n"), &SimCore::building_counts);
 	ClassDB::bind_method(D_METHOD("begin_work"), &SimCore::begin_work);
@@ -956,7 +1112,15 @@ void SimCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("in_range", "src", "target"), &SimCore::in_range);
 	ClassDB::bind_method(D_METHOD("free_hex_near", "center_hex", "slots"), &SimCore::free_hex_near);
 	ClassDB::bind_method(D_METHOD("enemy_on", "hex", "pid"), &SimCore::enemy_on);
+	ClassDB::bind_method(D_METHOD("units", "pid"), &SimCore::units);
+	ClassDB::bind_method(D_METHOD("armed_units", "pid"), &SimCore::armed_units);
+	ClassDB::bind_method(D_METHOD("idle_units", "pid"), &SimCore::idle_units);
+	ClassDB::bind_method(D_METHOD("buildings", "pid", "type"), &SimCore::buildings);
+	ClassDB::bind_method(D_METHOD("count_units", "pid", "type"), &SimCore::count_units);
+	ClassDB::bind_method(D_METHOD("enemy_air", "pid"), &SimCore::enemy_air);
 	ClassDB::bind_method(D_METHOD("threat", "pid", "radius"), &SimCore::threat);
+	ClassDB::bind_method(D_METHOD("air_prey", "pid", "from"), &SimCore::air_prey);
+	ClassDB::bind_method(D_METHOD("capture_target", "pid", "from", "resources", "claims", "rng"), &SimCore::capture_target);
 	ClassDB::bind_static_method("SimCore", D_METHOD("snapshot", "ents", "last_id"), &SimCore::snapshot);
 	ClassDB::bind_static_method("SimCore", D_METHOD("apply", "ents", "frame", "from", "count"), &SimCore::apply);
 }

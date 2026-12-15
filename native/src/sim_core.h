@@ -8,6 +8,7 @@
 
 #include "entity.h"
 
+#include <godot_cpp/classes/random_number_generator.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
@@ -62,6 +63,7 @@ class SimCore : public RefCounted {
 	std::vector<std::vector<Entity *>> hex_units;
 	std::vector<int> used_hexes;             // Felder mit Einheiten
 	std::vector<int64_t> hex_teams, block_teams; // wer dort etwas stehen hat, ein Bit je Team
+	PackedInt32Array teams;                  // Spieler -> Team
 	std::vector<double> alarm_t;             // Spieler -> wann zuletzt "Basis wird angegriffen"
 	int work_n = 0;
 	int work_i = 0;
@@ -105,8 +107,9 @@ public:
 	// consts: Werte aus Defs
 	void setup(Object *game_state, Object *hex_grid, const Dictionary &consts, const PackedVector2Array &slots_inf,
 			const PackedVector2Array &slots_veh);
-	// Zu Beginn des Schritts: wer steht wo
-	void rebuild(const Dictionary &ents);
+	// Zu Beginn des Schritts: wer steht wo. full = false übernimmt die Liste vom letzten Mal, wenn
+	// sie noch zu ents passt (neue Objekte kamen über add(), verschwundene sind als dead markiert)
+	void rebuild(const Dictionary &ents, bool full);
 	void add(const Ref<Entity> &e); // seit rebuild() entstandenes Objekt
 	Array building_counts(int player_n) const;
 	// Objekte abarbeiten: begin_work() legt fest, welche dran sind, work() rechnet bis zum
@@ -118,7 +121,18 @@ public:
 	bool in_range(const Ref<Entity> &src, const Ref<Entity> &t);
 	int free_hex_near(int center_hex, int slots);
 	bool enemy_on(int hx, int pid);
+
+	// Suchen für die KI. Alle liefern die Objekte in der Reihenfolge ihrer Entstehung
+	Array units(int pid) const;
+	Array armed_units(int pid) const;
+	Array idle_units(int pid);                           // bewaffnet, ohne Befehl, Feld gesichert
+	Array buildings(int pid, const String &type) const;  // pid -1 = alle Spieler, type "" = alle
+	int count_units(int pid, const String &type) const;  // type "" = alle
+	int enemy_air(int pid) const;
 	int threat(int pid, int radius); // Feld des ältesten Gegners nahe den Gebäuden von pid, -1 = keiner
+	int air_prey(int pid, int from) const; // Feld der nächsten Einheit für Flieger, -1 = keine
+	int capture_target(int pid, int from, const PackedInt32Array &resources, const Dictionary &claims,
+			const Ref<RandomNumberGenerator> &rng);
 
 	// Stand aller Objekte zum Anzeigen: {"id", "hex", "pos", "val": je Objekt hp, Blickrichtung,
 	// Zielrichtung, "mark": Auto-Modus + 8 * Verband, "fresh": [[ID, Typ, Besitzer, Gebäude?], ...]

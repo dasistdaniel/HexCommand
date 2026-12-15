@@ -170,7 +170,7 @@ func step(dt: float) -> void:
 func _step_begin(dt: float) -> void:
 	_busy = true
 	time += dt
-	_rebuild_hex_units()
+	core.rebuild(ents, false)
 	_update_counts()
 	_process_commands()
 	_update_auto(dt)
@@ -241,10 +241,10 @@ func can_place(p: PlayerState, item: String, hx: int) -> String:
 		return "Nicht auf Rohstofffeldern"
 	if grid.occ[hx] > 0:
 		return "Feld ist belegt"
-	for e in ents.values():
-		if e.kind == "building" and e.owner_id == p.id and e.type == "bauhof":
-			if grid.dist(e.hex, hx) <= Defs.BUILD_RADIUS:
-				return ""
+	for j in grid.in_radius(hx, Defs.BUILD_RADIUS):
+		var b := building_at(j)
+		if b != null and b.owner_id == p.id and b.type == "bauhof":
+			return ""
 	return "Außerhalb des Bauradius"
 
 
@@ -744,7 +744,7 @@ func _free_hex_near(center_hex: int, slots: int) -> int:
 
 ## Wer steht wo: Stand zu Beginn des Schritts, mit dem core rechnet
 func _rebuild_hex_units() -> void:
-	core.rebuild(ents)
+	core.rebuild(ents, true)
 
 
 ## Baufahrzeug ist am Ziel (ruft core auf)

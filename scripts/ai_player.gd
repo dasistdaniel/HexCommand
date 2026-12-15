@@ -59,19 +59,11 @@ func _cmd(c: Dictionary) -> void:
 
 
 func _my_units() -> Array:
-	var out: Array = []
-	for e in game.ents.values():
-		if e.kind == "unit" and e.owner_id == pid:
-			out.append(e)
-	return out
+	return game.core.units(pid)
 
 
 func _my_buildings(type: String = "") -> Array:
-	var out: Array = []
-	for e in game.ents.values():
-		if e.kind == "building" and e.owner_id == pid and (type == "" or e.type == type):
-			out.append(e)
-	return out
+	return game.core.buildings(pid, type)
 
 
 ## Bauhof des nächsten Gegners, -1 = keiner. Bei gleichem Abstand entscheidet eine feste Vorliebe je
@@ -79,12 +71,11 @@ func _my_buildings(type: String = "") -> Array:
 func _enemy_base() -> int:
 	var bases: Array = []
 	var mine: Array = []
-	for e: Entity in game.ents.values():
-		if e.type == "bauhof":
-			if e.owner_id == pid:
-				mine.append(e.hex)
-			elif not game.allied(e.owner_id, pid):
-				bases.append(e)
+	for e: Entity in game.core.buildings(-1, "bauhof"):
+		if e.owner_id == pid:
+			mine.append(e.hex)
+		elif not game.allied(e.owner_id, pid):
+			bases.append(e)
 	var best := -1
 	var best_s := INF
 	for b: Entity in bases:
@@ -163,11 +154,7 @@ func _produce(p: PlayerState) -> void:
 	# Hubschrauber: höchstens drei; dafür wird zeitweise auf Fahrzeuge verzichtet und gespart
 	var qa: Dictionary = p.queues["air"]
 	if game.can_build(p, "heli") == "" and qa["item"] == "" and not ("heli" in ban):
-		var helis := 0
-		for u in _my_units():
-			if u.is_air():
-				helis += 1
-		if helis < 3:
+		if game.core.count_units(pid, "heli") < 3:
 			if p.credits >= float(Defs.UNITS["heli"]["cost"]):
 				_cmd({"type": "queue", "item": "heli"})
 				return
@@ -187,21 +174,10 @@ func _produce(p: PlayerState) -> void:
 	if p.credits > 600.0:
 		# Flak nur, wenn die vorhandene Luftabwehr nicht reicht: ein Flakpanzer deckt zwei Flieger,
 		# drei Raketentrupps einen. Höchstens zwei Flakpanzer, am Boden sind sie wenig wert.
-		var enemy_air := 0
-		var my_flak := 0
-		var my_rockets := 0
-		for e in game.ents.values():
-			if e.kind != "unit":
-				continue
-			if e.owner_id == pid:
-				if e.type == "flak":
-					my_flak += 1
-				elif e.type == "raketen":
-					my_rockets += 1
-			elif e.is_air() and not game.allied(e.owner_id, pid):
-				enemy_air += 1
+		var my_flak := game.core.count_units(pid, "flak")
+		var my_rockets := game.core.count_units(pid, "raketen")
 		var rv := rng.randf()
-		if my_flak < 2 and enemy_air > my_flak * 2 + my_rockets / 3:
+		if my_flak < 2 and game.core.enemy_air(pid) > my_flak * 2 + my_rockets / 3:
 			_queue("flak")
 		else:
 			_queue("panzer" if rv < 0.5 else ("artillerie" if rv < 0.68 else "buggy"))
@@ -210,19 +186,14 @@ func _produce(p: PlayerState) -> void:
 # ---------------------------------------------------------------- Armee
 
 func _army() -> void:
-	_idle.clear()
+	_idle = []
 	var g := game.grid
-	var mine: Array = []
-	for e: Entity in game.ents.values():
-		if e.owner_id == pid and e.armed and not e.is_bld:
-			mine.append(e)
-
 	# Verteidigung: Gegner nahe der eigenen Gebäude
 	if _def_t <= 0.0:
 		var threat := game.core.threat(pid, 5)   # Feld des ältesten Gegners nahe einem eigenen Gebäude
 		if threat >= 0:
 			_def_t = 6.0
-			var near: Array = mine.filter(func(u): return g.dist(u.hex, threat) <= 12)
+			var near: Array = game.core.armed_units(pid).filter(func(u): return g.dist(u.hex, threat) <= 12)
 			near.sort_custom(func(a, b): return g.dist(a.hex, threat) < g.dist(b.hex, threat))
 			var ids: Array = []
 			for u in near.slice(0, 8):
@@ -235,9 +206,7 @@ func _army() -> void:
 	for k in claims.keys():
 		if claims[k] < game.time or (game.allied(g.tile_owner[k], pid) and g.control[k] >= 100.0):
 			claims.erase(k)
-	for u in mine:
-		if _is_idle(u):
-			_idle.append(u)
+	_idle = game.core.idle_units(pid)
 
 
 ## Ohne Befehl und, bei Bodeneinheiten, auf gesichertem eigenen Feld
@@ -265,7 +234,7 @@ func _send_group() -> void:
 		if not u.is_air() and g.dist(u.hex, lead.hex) <= 3 and _is_idle(u):
 			ids.append(u.id)
 			_idle.remove_at(k)
-	var tgt := _capture_target(lead.hex)
+	var tgt := game.core.capture_target(pid, lead.hex, _resources, claims, rng)
 	if tgt < 0:
 		return
 	claims[tgt] = game.time + 30.0
@@ -275,77 +244,8 @@ func _send_group() -> void:
 ## Flieger erobern nicht: sie jagen die nächste Einheit ohne Luftabwehr, sonst die Basis
 func _send_air(u: Entity) -> void:
 	var g := game.grid
-	var prey := -1
-	var prey_s := INF
-	var teams := game.teams
-	var team := teams[pid]
-	for en: Entity in game.ents.values():
-		if en.is_bld or teams[en.owner_id] == team:
-			continue
-		var s := float(g.dist(u.hex, en.hex)) + (8.0 if en.aa else 0.0)
-		if s < prey_s:
-			prey_s = s
-			prey = en.hex
+	var prey := game.core.air_prey(pid, u.hex)
 	if prey < 0:
 		prey = _enemy_base()
 	if prey >= 0 and g.dist(u.hex, prey) > 1:
 		_cmd({"type": "move", "units": [u.id], "hex": prey, "amove": true})
-
-
-## Bestes Feld zum Erobern: nah, gern Rohstoffe, lieber gegnerisch als neutral.
-## Rohstofffelder werden alle geprüft, die übrigen ringweise von innen nach außen, bis kein
-## weiter entferntes mehr gewinnen kann (der Bonus für gegnerische Felder ist 1,5).
-func _capture_target(from: int) -> int:
-	var g := game.grid
-	var best := -1
-	var best_s := INF
-	for i in _resources:
-		if g.tile_owner[i] == pid and g.control[i] >= 100.0:
-			continue
-		var s := _capture_score(from, i)
-		if s < best_s:
-			best_s = s
-			best = i
-	var d := 0
-	var tile_owner := g.tile_owner
-	var control := g.control
-	var resource := g.resource
-	var teams := game.teams
-	var team := teams[pid]
-	while d - 1.5 < best_s:
-		var tiles := g.ring(from, d)
-		if tiles.is_empty():
-			break
-		for i in tiles:
-			if tile_owner[i] == pid and control[i] >= 100.0:
-				continue   # schnelle Vorprüfung, im eigenen Gebiet der Normalfall
-			if resource[i] == 1 or claims.has(i):
-				continue
-			# wie _capture_score(), hier ausgeschrieben, weil es für sehr viele Felder läuft
-			var own := tile_owner[i]
-			var friendly := own >= 0 and teams[own] == team
-			if (friendly and control[i] >= 100.0) or not g.walkable(i):
-				continue
-			var s := d + rng.randf() * 1.5
-			if own >= 0 and not friendly:
-				s -= 1.5
-			if s < best_s:
-				best_s = s
-				best = i
-		d += 1
-	return best
-
-
-## Kleiner ist besser, INF = kein Ziel
-func _capture_score(from: int, i: int) -> float:
-	var g := game.grid
-	var own := g.tile_owner[i]
-	var friendly := own >= 0 and game.allied(own, pid)
-	if (friendly and g.control[i] >= 100.0) or claims.has(i) or not g.walkable(i):
-		return INF
-	var s := float(g.dist(from, i)) + rng.randf() * 1.5
-	if g.resource[i] == 1:
-		s -= 6.0
-	if own >= 0 and not friendly:
-		s -= 1.5
-	return s

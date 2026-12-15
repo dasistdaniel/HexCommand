@@ -16,7 +16,7 @@ const PLAYERS := 6
 const MAP_SIZE := 2             # Groß, siehe NetProto.SIZES
 const MAP_SEED := 4711
 const START_UNITS := 50
-const MAX_UNITS := 5000
+const MAX_UNITS := 20000
 const WARM_SECS := 2.0          # nach Erreichen der Stufe: einschwingen lassen
 const FILL_MAX_SECS := 12.0     # so lange höchstens auf die volle Einheitenzahl warten
 const MEASURE_SECS := 5.0
@@ -234,7 +234,7 @@ func _finish_stage() -> void:
 		_finish()
 		return
 	var cur := maxi(_target, unit_count())
-	_target = cur + (50 if cur < 500 else (100 if cur < 1500 else 250))
+	_target = cur + (50 if cur < 500 else (100 if cur < 1500 else (250 if cur < 5000 else 500)))
 	_set_phase("fill")
 
 
@@ -277,12 +277,11 @@ func _reinforce() -> void:
 	var have := PackedInt32Array()
 	have.resize(PLAYERS)
 	var total := 0
-	for e in sim.ents.values():
-		if e.kind == "unit":
-			have[e.owner_id] += 1
-			total += 1
-		elif e.type == "bauhof":
-			e.hp = e.max_hp   # niemand scheidet aus, sonst bricht die Last weg
+	for p in PLAYERS:
+		have[p] = sim.core.count_units(p, "")
+		total += have[p]
+	for b: Entity in sim.core.buildings(-1, "bauhof"):
+		b.hp = b.max_hp   # niemand scheidet aus, sonst bricht die Last weg
 	var missing: int = _target - total
 	if missing <= 0:
 		return
