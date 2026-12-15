@@ -5,19 +5,21 @@ extends RefCounted
 ##
 ## Nachrichten sind Arrays [typ, daten], verschickt mit var_to_bytes (ohne Objekte).
 ## Client -> Server: hello, rooms, create, join, leave_room, set, ready, add_ai, remove,
-##                   settings, start, chat, cmd, leave_game
+##                   settings, start, chat, cmd, leave_game, ack, resync
 ## Server -> Client: welcome, error, notice, rooms, left_room, lobby, chat, start, snap, msg, ann, over
 
 const PORT := 7777
 const DISCOVERY_PORT := 7779
 const DEFAULT_SERVER := "hexcommand.ids-gaming.de:2612"   # vorbelegte Adresse im Mehrspieler-Menü
-const VERSION := 5
+const VERSION := 6
 const DOWNLOAD_URL := "https://github.com/dasistdaniel/HexCommand/releases/latest"
 const MAX_PLAYERS := 6
 const MAX_ROOMS := 8         # Räume (gleichzeitige Spiele) pro Server
 const REJOIN_SECS := 60.0    # so lange darf ein Spieler nach Verbindungsabbruch zurückkommen
 const DISCOVERY_ASK := "HEXCOMMAND?"
 const SNAP_INTERVAL := 0.1     # Einheiten 10× pro Sekunde
+const MAX_OPEN_SNAPS := 6      # so viele dürfen unterwegs sein, dann wartet der Server auf den Spieler
+const MAX_SNAP := 4000000      # größer darf ein ausgepackter Stand nicht sein
 const GRID_INTERVAL := 0.3     # Feldbesitz und Sicht etwa 3× pro Sekunde
 const SIZES := [Vector2i(32, 24), Vector2i(44, 32), Vector2i(60, 44)]
 const HEX_RADII := [16, 21, 29]   # Sechseck-Karten mit etwa gleich vielen Feldern wie SIZES
@@ -68,60 +70,43 @@ static func types() -> Array:
 	return Defs.UNITS.keys() + Defs.BUILDINGS.keys()
 
 
-# ---------------------------------------------------------------- Server: Snapshot bauen
+# ---------------------------------------------------------------- Spielstände (Snapshots)
 
-## Zustand aus Sicht von Spieler pid: nur, was sein Team sieht.
-static func make_snapshot(g: GameState, pid: int, with_grid: bool, events: Array) -> Dictionary:
+## Packt Spielstände für einen Empfänger bzw. spielt sie ein (C++, native/src/net_snap.h)
+static func new_snap() -> NetSnap:
+	var defs: Array = []
+	var weapons := {}
+	for t in types():
+		var d := Defs.get_def(t)
+		defs.append(d)
+		weapons[d.get("weapon", "")] = true
+	var out := NetSnap.new()
+	out.setup(PackedStringArray(types()), defs, PackedStringArray(weapons.keys()))
+	return out
+
+
+## Zustand aus Sicht von Spieler pid: nur, was sein Team sieht und was sich geändert hat, seit mit
+## demselben 'snap' zuletzt etwas gepackt wurde.
+static func make_snapshot(snap: NetSnap, g: GameState, pid: int, with_grid: bool, events: Array) -> Dictionary:
 	var p: PlayerState = g.players[pid]
 	var pl: Array = []
 	for q in g.players:
 		pl.append([q.income, q.tiles, q.res_tiles, q.percent, q.alive, q.left, q.away_t])
-	var tlist := types()
-	var ids := PackedInt32Array()
-	var ints := PackedInt32Array()      # Typ, Besitzer, Feld, Auto-Modus, Verband
-	var flt := PackedFloat32Array()     # hp, x, y, z, Blickrichtung, Zielrichtung
-	for e in g.ents.values():
-		if e.dead or not g.is_visible_to(e, pid):
-			continue
-		ids.append(e.id)
-		ints.append_array([tlist.find(e.type), e.owner_id, e.hex, e.auto_mode if e.owner_id == pid else 0, e.squad if e.owner_id == pid else 0])
-		flt.append_array([e.hp, e.pos.x, e.pos.y, e.pos.z, e.facing, e.aim])
-	var evs: Array = []
-	for ev in events:
-		var h: int = ev["h"]
-		if ev["t"] == "shot":
-			if p.visible[h] > 0 or p.visible[int(ev["h0"])] > 0:
-				evs.append([0, ev["a"], ev["b"], ev["w"], h, ev["h0"]])
-		elif p.visible[h] > 0:
-			evs.append([1, ev["p"], ev["s"], h])
-	var d := {
+	var full := snap.is_full()
+	var data := snap.write(g.core, pid, with_grid, events)
+	return {
 		"t": g.time, "pa": g.paused, "pl": pl,
 		"cr": p.credits,
 		"me": [p.queues, p.rally, p.new_auto, p.prod_squad],
-		"id": ids, "i": ints, "f": flt, "ev": evs,
+		"full": full, "n": data.size(), "b": data.compress(FileAccess.COMPRESSION_ZSTD),
 	}
-	if with_grid:
-		var gr := g.grid
-		var own := PackedByteArray()
-		var ctl := PackedByteArray()
-		var cap := PackedByteArray()
-		var occ := PackedByteArray()
-		own.resize(gr.n)
-		ctl.resize(gr.n)
-		cap.resize(gr.n)
-		occ.resize(gr.n)
-		for i in gr.n:
-			own[i] = gr.tile_owner[i] + 1
-			ctl[i] = int(gr.control[i])
-			cap[i] = gr.capturer[i] + 1
-			occ[i] = clampi(gr.occ[i], 0, 255)
-		d["g"] = [own, ctl, cap, occ, p.visible, p.explored]
-	return d
 
 
-# ---------------------------------------------------------------- Client: Snapshot anwenden
-
-static func apply_snapshot(g: GameState, pid: int, d: Dictionary) -> void:
+## false = Daten passen nicht, der Client braucht einen vollen Stand
+static func apply_snapshot(snap: NetSnap, g: GameState, pid: int, d: Dictionary) -> bool:
+	var size: int = d["n"]
+	if size <= 0 or size > MAX_SNAP:
+		return false
 	g.time = d["t"]
 	g.paused = d["pa"]
 	var pl: Array = d["pl"]
@@ -143,62 +128,7 @@ static func apply_snapshot(g: GameState, pid: int, d: Dictionary) -> void:
 	me.new_auto = m[2]
 	me.prod_squad = m[3]
 
-	var tlist := types()
-	var ids: PackedInt32Array = d["id"]
-	var ints: PackedInt32Array = d["i"]
-	var flt: PackedFloat32Array = d["f"]
-	var seen := {}
-	for k in ids.size():
-		var id := ids[k]
-		seen[id] = true
-		var e: Entity = g.ents.get(id)
-		var type: String = tlist[ints[k * 5]]
-		var pos := Vector3(flt[k * 6 + 1], flt[k * 6 + 2], flt[k * 6 + 3])
-		if e == null or e.type != type:
-			e = Entity.new()
-			e.id = id
-			e.type = type
-			e.kind = "unit" if Defs.UNITS.has(type) else "building"
-			e.def = Defs.get_def(type)
-			e.max_hp = float(e.def["hp"])
-			e.pos = pos
-			g.ents[id] = e
-		e.owner_id = ints[k * 5 + 1]
-		e.hex = ints[k * 5 + 2]
-		e.auto_mode = ints[k * 5 + 3]
-		e.squad = ints[k * 5 + 4]
-		e.hp = flt[k * 6]
-		e.pos = pos
-		e.facing = flt[k * 6 + 4]
-		e.aim = flt[k * 6 + 5]
-	for id in g.ents.keys():
-		if not seen.has(id):
-			g.ents.erase(id)
-
-	for ev in d["ev"]:
-		if ev[0] == 0:
-			g.events.append({"t": "shot", "a": ev[1], "b": ev[2], "w": ev[3], "h": ev[4], "h0": ev[5]})
-		else:
-			g.events.append({"t": "boom", "p": ev[1], "s": ev[2], "h": ev[3]})
-
-	if d.has("g"):
-		var gl: Array = d["g"]
-		var gr := g.grid
-		var own: PackedByteArray = gl[0]
-		var ctl: PackedByteArray = gl[1]
-		var cap: PackedByteArray = gl[2]
-		var occ: PackedByteArray = gl[3]
-		if own.size() == gr.n:
-			for i in gr.n:
-				gr.tile_owner[i] = own[i] - 1
-				gr.control[i] = ctl[i]
-				gr.capturer[i] = cap[i] - 1
-				gr.occ[i] = occ[i]
-				gr.building[i] = 0
-			me.visible = gl[4]
-			me.explored = gl[5]
-	for e in g.ents.values():
-		if e.kind == "building":
-			g.grid.building[e.hex] = e.id
-	g._rebuild_hex_units()
+	var ok := snap.apply(g.core, pid, (d["b"] as PackedByteArray).decompress(size, FileAccess.COMPRESSION_ZSTD))
+	g.core.rebuild(g.ents, false)
 	g._update_counts()
+	return ok

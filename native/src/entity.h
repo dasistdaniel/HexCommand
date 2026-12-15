@@ -68,6 +68,7 @@ public:
 	bool air = false;
 	bool aa = false;
 	bool infantry = false;
+	int sight = 3;
 	double dmg = 0.0;
 	double rof = 0.0;
 	double vs[ARMOR_N] = { 1.0, 1.0, 1.0, 1.0 }; // Schadensfaktor je Rüstungsklasse

@@ -21,6 +21,7 @@ namespace godot {
 
 class SimCore : public RefCounted {
 	GDCLASS(SimCore, RefCounted)
+	friend class NetSnap;
 
 	struct Player {
 		int64_t team = 0;
@@ -80,6 +81,7 @@ class SimCore : public RefCounted {
 	bool walkable(int i) const { return terrain_ok(i) && building[i] == 0; }
 	Vector3 center(int i) const { return Vector3(px[i], tops[i], pz[i]); }
 	bool allied(int a, int b) const;
+	bool enemy_on(int hx, int pid) const;
 	bool is_visible_to(const Entity *e, int pid) const;
 	Entity *alive(int id) const;
 	int free_hex(int center_hex, int slots);
@@ -117,10 +119,13 @@ public:
 	int begin_work();
 	bool work(double dt, int upto);
 	void capture(double dt);
+	// Sicht neu berechnen, pro Team: Verbündete sehen, was die anderen sehen. Nur für Menschen
+	void update_visibility();
 
 	bool in_range(const Ref<Entity> &src, const Ref<Entity> &t);
 	int free_hex_near(int center_hex, int slots);
-	bool enemy_on(int hx, int pid);
+	// Auto-Modus: bestes Feld zum Erobern im Einsatzgebiet um anchor, -1 = keins. claims wie bei capture_target
+	int auto_target(int pid, int from, int anchor, int level, const Dictionary &claims);
 
 	// Suchen für die KI. Alle liefern die Objekte in der Reihenfolge ihrer Entstehung
 	Array units(int pid) const;

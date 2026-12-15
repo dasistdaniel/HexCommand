@@ -45,6 +45,8 @@ var _income_t := 0.0
 var _stats_t := 0.0
 var _vis_t := 0.0
 var _auto_t := 0.0
+var _auto_idle: Array = []      # je Gruppe die untätigen Einheiten, die noch losgeschickt werden
+const AUTO_SQUADS := 12          # bei 20 Schritten pro Sekunde bis zu 1200 Einheiten pro Sekunde
 var _next_group := 1
 var _auto_claims: Dictionary = {}   # Spieler -> {Feld: Ablaufzeit}
 
@@ -100,7 +102,7 @@ func setup(cfg: Dictionary) -> void:
 	_rebuild_hex_units()
 	_update_counts()
 	_update_stats()
-	_update_visibility()
+	core.update_visibility()
 	running = true
 
 
@@ -210,7 +212,7 @@ func _step_end(dt: float) -> void:
 	_vis_t += dt
 	if _vis_t >= 0.25:
 		_vis_t = 0.0
-		_update_visibility()
+		core.update_visibility()
 	if events.size() > 3000:
 		events.clear()
 
@@ -498,83 +500,67 @@ func _cmd_auto(pid: int, ids: Array, level: int) -> void:
 
 
 ## Steuert Einheiten im Auto-Modus: untätige Trupps suchen sich das nächste Feld zum Erobern.
+## Gesammelt wird einmal pro Sekunde, losgeschickt werden höchstens AUTO_SQUADS Trupps je Schritt:
+## eine ganze Armee auf einmal würde das Spiel kurz anhalten.
 func _update_auto(dt: float) -> void:
 	_auto_t -= dt
-	if _auto_t > 0.0:
-		return
-	_auto_t = 1.0
+	if _auto_t <= 0.0 and _auto_idle.is_empty():
+		_auto_t = 1.0
+		_collect_auto()
+	for k in AUTO_SQUADS:
+		if _auto_idle.is_empty():
+			return
+		_send_auto_squad()
+
+
+func _collect_auto() -> void:
 	for pid in _auto_claims.keys():
 		var cl: Dictionary = _auto_claims[pid]
 		for k in cl.keys():
 			if cl[k] < time or (allied(grid.tile_owner[k], pid) and grid.control[k] >= 100.0):
 				cl.erase(k)
 	var groups := {}
-	for e in ents.values():
-		if e.kind != "unit" or e.auto_mode <= 0:
+	for p in players:
+		if p.is_ai:
 			continue
-		if not e.order.is_empty() or e.next_hex >= 0 or not e.path.is_empty():
-			continue
-		if not allied(grid.tile_owner[e.hex], e.owner_id) or grid.control[e.hex] < 100.0:
-			continue   # Feld wird noch erobert: bleiben
-		if not groups.has(e.auto_group):
-			groups[e.auto_group] = []
-		groups[e.auto_group].append(e)
-	for gid in groups.keys():
-		var idle: Array = groups[gid]
-		while not idle.is_empty():
-			var lead: Entity = idle.pop_back()
-			var squad: Array = [lead]
-			for k in range(idle.size() - 1, -1, -1):
-				if squad.size() >= 5:
-					break
-				if grid.dist(idle[k].hex, lead.hex) <= 2:
-					squad.append(idle[k])
-					idle.remove_at(k)
-			var tgt := _auto_target(lead.owner_id, lead.hex, lead.auto_anchor, lead.auto_mode)
-			if tgt < 0:
+		for e: Entity in core.idle_units(p.id):
+			if e.auto_mode <= 0:
 				continue
-			if not _auto_claims.has(lead.owner_id):
-				_auto_claims[lead.owner_id] = {}
-			_auto_claims[lead.owner_id][tgt] = time + 30.0
-			var dests := _distribute(squad, tgt)
-			for u in squad:
-				u.order = {"type": "amove"}
-				_move_to(u, dests[u.id])
+			if not groups.has(e.auto_group):
+				groups[e.auto_group] = []
+			groups[e.auto_group].append(e)
+	_auto_idle = groups.values()
 
 
-func _auto_target(pid: int, from: int, anchor: int, level: int) -> int:
-	var radius: int = [0, 3, 6, 10][level]
-	var claims: Dictionary = _auto_claims.get(pid, {})
-	var passes := 1 if level == 1 else 3
-	var team := teams[pid]
-	var tile_owner := grid.tile_owner
-	var control := grid.control
-	for pass_i in passes:
-		var r := radius * (pass_i + 1)
-		var best := -1
-		var best_s := INF
-		for i in grid.in_radius(anchor, r):
-			var own := tile_owner[i]
-			var friendly := own >= 0 and teams[own] == team
-			if friendly and control[i] >= 100.0:
-				continue   # der häufigste Fall zuerst
-			if not grid.walkable(i) or claims.has(i):
-				continue
-			if level == 1 and own >= 0 and not friendly:
-				continue
-			if level < 3 and core.enemy_on(i, pid):
-				continue
-			var s := float(grid.dist(from, i)) + float((i * 7919) % 100) * 0.003
-			if grid.resource[i] == 1:
-				s -= 4.0
-			if own >= 0 and not friendly:
-				s -= 0.5
-			if s < best_s:
-				best_s = s
-				best = i
-		if best >= 0:
-			return best
-	return -1
+## Nächsten Trupp (bis 5 Einheiten derselben Gruppe nahe beieinander) losschicken
+func _send_auto_squad() -> void:
+	var idle: Array = _auto_idle[0]
+	var lead: Entity = idle.pop_back()
+	var squad: Array = [lead]
+	for k in range(idle.size() - 1, -1, -1):
+		if squad.size() >= 5:
+			break
+		if grid.dist(idle[k].hex, lead.hex) <= 2:
+			squad.append(idle[k])
+			idle.remove_at(k)
+	if idle.is_empty():
+		_auto_idle.pop_front()
+	# seit dem Sammeln gefallen oder anders beschäftigt?
+	squad = squad.filter(func(u): return not u.dead and u.auto_mode > 0 and u.order.is_empty() and u.next_hex < 0 and u.path.is_empty())
+	if squad.is_empty():
+		return
+	lead = squad[0]
+	if not _auto_claims.has(lead.owner_id):
+		_auto_claims[lead.owner_id] = {}
+	var claims: Dictionary = _auto_claims[lead.owner_id]
+	var tgt := core.auto_target(lead.owner_id, lead.hex, lead.auto_anchor, lead.auto_mode, claims)
+	if tgt < 0:
+		return
+	claims[tgt] = time + 30.0
+	var dests := _distribute(squad, tgt)
+	for u in squad:
+		u.order = {"type": "amove"}
+		_move_to(u, dests[u.id])
 
 
 func _move_to(u: Entity, dest: int) -> void:
@@ -921,50 +907,3 @@ func _end(team: int) -> void:
 	winner = team
 	_sample_history()
 	game_over.emit(team)
-
-
-## Sicht wird pro Team berechnet: Verbündete sehen, was die anderen sehen.
-func _update_visibility() -> void:
-	var team_rep := {}   # Team -> erster menschlicher Spieler, in dessen Sicht gerechnet wird
-	for p in players:
-		if p.is_ai:
-			continue
-		if not team_rep.has(p.team):
-			team_rep[p.team] = p
-			p.clear_visible()
-	if team_rep.is_empty():
-		return
-	# je Team und Feld zählt nur die größte Sichtweite (viele Einheiten stehen auf demselben Feld)
-	var sights := {}
-	for tm in team_rep.keys():
-		sights[tm] = {}
-	for e in ents.values():
-		var tm: int = players[e.owner_id].team
-		if not sights.has(tm):
-			continue
-		var s := int(e.def.get("sight", 3))
-		var by_hex: Dictionary = sights[tm]
-		if s > by_hex.get(e.hex, -1):
-			by_hex[e.hex] = s
-	for tm in sights.keys():
-		var rep: PlayerState = team_rep[tm]
-		var vis := rep.visible
-		var expl := rep.explored
-		var by_hex: Dictionary = sights[tm]
-		for hx in by_hex.keys():
-			for j in grid.in_radius(hx, by_hex[hx] + grid.height[hx]):
-				if vis[j] == 0:
-					vis[j] = 1
-					expl[j] = 1
-			for j in grid.in_radius(hx, 1):
-				vis[j] = 2
-				expl[j] = 1
-		rep.visible = vis
-		rep.explored = expl
-	for p in players:
-		if p.is_ai:
-			continue
-		var rep: PlayerState = team_rep[p.team]
-		if rep != p:
-			p.visible = rep.visible.duplicate()
-			p.explored = rep.explored.duplicate()

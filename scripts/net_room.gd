@@ -18,7 +18,10 @@ var pid_of := {}                # Peer -> Spieler-ID im laufenden Spiel
 var cfg: Dictionary = {}        # Startdaten des laufenden Spiels (für den Wiedereinstieg)
 var tokens := {}                # Wiedereinstiegs-Schlüssel -> Spieler-ID
 var away := {}                  # Spieler-ID -> Sekunden bis zum Ausscheiden (Verbindung weg)
+var _snaps := {}                # Peer -> NetSnap: was dieser Spieler schon weiß
+var _open := {}                 # Peer -> verschickte Spielstände, die er noch nicht bestätigt hat
 var _snap_t := 0.0
+var _grid_due := {}             # Peers, die bei den Feldern ausgelassen wurden
 var _grid_t := 0.0
 var _events: Array = []
 var _over_t := -1.0
@@ -102,6 +105,8 @@ func rejoin(pr: int, token: String) -> bool:
 			members.erase(old)
 			server.drop_peer(old)
 	members[pr] = true
+	_snaps.erase(pr)
+	_open.erase(pr)
 	pid_of[pr] = pid
 	away.erase(pid)
 	game.player_away(pid, 0.0)
@@ -156,9 +161,11 @@ func _process(delta: float) -> void:
 		if with_grid:
 			_grid_t = 0.0
 		for pr in pid_of.keys():
-			var snap := NetProto.make_snapshot(game, pid_of[pr], with_grid, _events)
-			# zuverlässig auf eigenem Kanal: Snapshots sind größer als ein UDP-Paket
-			server._send(pr, ["snap", snap], MultiplayerPeer.TRANSFER_MODE_RELIABLE, 1)
+			if _open.get(pr, 0) < NetProto.MAX_OPEN_SNAPS:   # sonst kommt er nicht nach: später wieder
+				_send_snap(pr, with_grid or _grid_due.has(pr), _events)
+				_grid_due.erase(pr)
+			elif with_grid:
+				_grid_due[pr] = true
 		_events.clear()
 	if _over_t >= 0.0:
 		_over_t -= delta
@@ -167,6 +174,21 @@ func _process(delta: float) -> void:
 
 
 # ---------------------------------------------------------------- Senden
+
+func _send_snap(pr: int, with_grid: bool, events: Array) -> void:
+	if not _snaps.has(pr):
+		_snaps[pr] = NetProto.new_snap()
+	_open[pr] = _open.get(pr, 0) + 1
+	# zuverlässig auf eigenem Kanal: ein Stand baut auf dem vorigen auf
+	server._send(pr, ["snap", NetProto.make_snapshot(_snaps[pr], game, pid_of[pr], with_grid, events)],
+		MultiplayerPeer.TRANSFER_MODE_RELIABLE, 1)
+
+
+func _forget_snaps() -> void:
+	_snaps.clear()
+	_open.clear()
+	_grid_due.clear()
+
 
 func _broadcast(msg: Array) -> void:
 	for pr in members.keys():
@@ -202,6 +224,11 @@ func handle(from: int, type: String, d) -> void:
 				game.player_left(pid)
 				if pid_of.is_empty() and away.is_empty():
 					_back_to_lobby()
+		"ack":
+			_open[from] = maxi(_open.get(from, 0) - 1, 0)
+		"resync":
+			if _snaps.has(from):
+				_snaps[from].reset()
 		"cmd":
 			if state == "game" and pid_of.has(from) and d is Dictionary:
 				var c: Dictionary = d
@@ -327,6 +354,7 @@ func _start_game() -> void:
 	state = "game"
 	_over_t = -1.0
 	_events.clear()
+	_forget_snaps()
 	_snap_t = NetProto.SNAP_INTERVAL
 	_grid_t = NetProto.GRID_INTERVAL
 	tokens.clear()
@@ -366,8 +394,9 @@ func _on_game_over(team: int) -> void:
 	away.clear()
 	var stats := game.stats_data()
 	for pr in pid_of.keys():
-		server._send(pr, ["snap", NetProto.make_snapshot(game, pid_of[pr], true, [])])
-		server._send(pr, ["over", {"team": team, "stats": stats}])
+		_send_snap(pr, true, [])
+		# derselbe Kanal, damit es nach dem letzten Stand ankommt
+		server._send(pr, ["over", {"team": team, "stats": stats}], MultiplayerPeer.TRANSFER_MODE_RELIABLE, 1)
 	print("[Server] Raum „%s“: Spielende, Siegerteam %d" % [room_name, team])
 	_over_t = 1.0
 
@@ -379,6 +408,7 @@ func _back_to_lobby() -> void:
 		game.queue_free()
 		game = null
 	pid_of.clear()
+	_forget_snaps()
 	tokens.clear()
 	away.clear()
 	for k in range(slots.size() - 1, -1, -1):

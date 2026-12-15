@@ -23,6 +23,8 @@ var server_name := ""
 var auto_create: Dictionary = {}
 var game: GameState
 var pid := -1
+var _snap := NetProto.new_snap()
+var _synced := false            # voller Spielstand ist da, Änderungen dürfen darauf aufbauen
 var address := ""
 var build := NetProto.build_id()   # in Tests überschreibbar
 var host := ""
@@ -200,10 +202,10 @@ func _handle(type: String, d) -> void:
 			if token != "":
 				save_rejoin(address, token)
 			pid = int(d["pid"])
+			_synced = false
 			game_started.emit(d["cfg"], pid)
 		"snap":
-			if game != null and is_instance_valid(game) and game.running:
-				NetProto.apply_snapshot(game, pid, d)
+			_on_snap(d)
 		"msg":
 			if game != null and is_instance_valid(game):
 				game.message.emit(int(d["p"]), String(d["text"]))
@@ -219,3 +221,17 @@ func _handle(type: String, d) -> void:
 				game.game_over.emit(game.winner)
 			clear_rejoin()
 			game_ended.emit(int(d["team"]))
+
+
+## Spielstand vom Server. Er enthält nur Änderungen: fehlt die Grundlage (Spiel war noch nicht
+## geladen), wird ein voller Stand angefordert.
+func _on_snap(d: Dictionary) -> void:
+	send("ack")
+	if game != null and is_instance_valid(game):
+		if not game.running:
+			return
+		if _synced or d["full"]:
+			_synced = NetProto.apply_snapshot(_snap, game, pid, d)
+			if _synced:
+				return
+	send("resync")

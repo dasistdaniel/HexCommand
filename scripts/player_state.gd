@@ -44,7 +44,3 @@ func _init(pid: int, player_name: String, col: Color, fac: int, ai: bool, tile_c
 	visible.fill(0)
 	explored.resize(tile_count)
 	explored.fill(0)
-
-
-func clear_visible() -> void:
-	visible.fill(0)

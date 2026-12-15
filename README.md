@@ -57,7 +57,7 @@ tools/release.sh
 
 Das Skript schreibt die Versionskennung (`v<Datum>-<Commit>`) nach `build.txt`, exportiert Windows, macOS und Linux nach `build/`, lädt die drei Zips als [GitHub-Release](https://github.com/dasistdaniel/HexCommand/releases/latest) hoch und baut den Server auf mediaqualle neu. `NO_RELEASE=1` bzw. `NO_DEPLOY=1` lassen Upload bzw. Server-Update weg.
 
-**C++-Teile:** Was bei vielen Einheiten am meisten rechnet, steckt als Godot-Erweiterung in `native/` (`sim_core.h`: Einheiten bewegen, Ziele suchen, schießen, Felder erobern, Suchen für die KI; `entity.h`: Daten einer Einheit oder eines Gebäudes; `unit_renderer.h`: Zeichnen der Einheiten). Nach dem Klonen und nach Änderungen dort einmal bauen, sonst startet kein Spiel (braucht `scons` und einen C++-Compiler, lädt beim ersten Mal `godot-cpp`):
+**C++-Teile:** Was bei vielen Einheiten am meisten rechnet, steckt als Godot-Erweiterung in `native/` (`sim_core.h`: Einheiten bewegen, Ziele suchen, schießen, Felder erobern, Suchen für die KI; `entity.h`: Daten einer Einheit oder eines Gebäudes; `net_snap.h`: Spielstände fürs Netz, nur Änderungen; `unit_renderer.h`: Zeichnen der Einheiten). Nach dem Klonen und nach Änderungen dort einmal bauen, sonst startet kein Spiel (braucht `scons` und einen C++-Compiler, lädt beim ersten Mal `godot-cpp`):
 
 ```bash
 native/build.sh
@@ -160,4 +160,4 @@ KI-gegen-KI-Test:
 godot --headless --path /home/daniel/HexConquer --script res://tools/sim_test.gd
 ```
 
-Weitere Tests: `tools/map_test.gd` (Sechseck-Karten: gleiche Ecken, Wege), `tools/team_test.gd` (2 gegen 2), `tools/rejoin_test.gd` (Verbindungsabbruch, Rückkehr, Ausscheiden), `tools/net_test.gd` (Server, Räume mit Passwort und drei Clients in einem Prozess). Zum Ausprobieren mit Grafik: `godot --path /home/daniel/HexConquer -- --mp-autostart` eröffnet ein LAN-Spiel gegen die KI und startet es sofort.
+Weitere Tests: `tools/map_test.gd` (Sechseck-Karten: gleiche Ecken, Wege), `tools/team_test.gd` (2 gegen 2), `tools/rejoin_test.gd` (Verbindungsabbruch, Rückkehr, Ausscheiden), `tools/snap_test.gd` (Spielstände fürs Netz: nur Änderungen, beschädigte Daten), `tools/net_test.gd` (Server, Räume mit Passwort und drei Clients in einem Prozess). Zum Ausprobieren mit Grafik: `godot --path /home/daniel/HexConquer -- --mp-autostart` eröffnet ein LAN-Spiel gegen die KI und startet es sofort.

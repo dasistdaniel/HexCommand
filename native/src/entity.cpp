@@ -19,6 +19,7 @@ void Entity::set_def(const Dictionary &v) {
 	armed = dmg > 0.0;
 	air = v.get("air", false);
 	aa = v.get("aa", false);
+	sight = v.get("sight", 3);
 	const String a = v.get("armor", "");
 	infantry = a == "inf";
 	armor = ARMOR_VEH;

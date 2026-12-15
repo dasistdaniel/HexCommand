@@ -1,4 +1,5 @@
 #include "entity.h"
+#include "net_snap.h"
 #include "sim_core.h"
 #include "unit_renderer.h"
 
@@ -12,6 +13,7 @@ static void init(ModuleInitializationLevel level) {
 	if (level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		GDREGISTER_CLASS(Entity);
 		GDREGISTER_CLASS(SimCore);
+		GDREGISTER_CLASS(NetSnap);
 		GDREGISTER_CLASS(UnitRenderer);
 	}
 }

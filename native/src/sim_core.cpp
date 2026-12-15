@@ -266,7 +266,11 @@ void SimCore::rebuild(const Dictionary &ents, bool full) {
 		size_t to = 0;
 		for (size_t k = 0; k < list.size(); k++) {
 			if (list[k]->dead) {
-				by_id.erase(list[k]->id);
+				// die Nummer kann schon wieder vergeben sein (voller Spielstand vom Server)
+				auto it = by_id.find(list[k]->id);
+				if (it != by_id.end() && it->second == list[k].ptr()) {
+					by_id.erase(it);
+				}
 			} else {
 				if (to != k) {
 					list[to] = std::move(list[k]);
@@ -857,23 +861,106 @@ void SimCore::capture(double dt) {
 	close();
 }
 
-// ---------------------------------------------------------------- Abfragen für KI und Auto-Modus
+// ---------------------------------------------------------------- Sicht
 
-bool SimCore::enemy_on(int hx, int pid) {
-	ERR_FAIL_INDEX_V(hx, n, false);
-	if ((hex_teams[hx] & ~(int64_t(1) << teams[pid])) == 0) {
-		return false;
-	}
+void SimCore::update_visibility() {
 	open();
-	bool out = false;
-	for (const Entity *e : hex_units[hx]) {
-		if (!e->dead && !allied(e->owner_id, pid) && is_visible_to(e, pid)) {
-			out = true;
-			break;
+	const Array ps = game->get("players");
+	std::vector<bool> done(players.size(), false);
+	std::vector<int> sight(n); // größte Sichtweite je Feld: oft stehen dort viele Einheiten
+	for (size_t k = 0; k < players.size(); k++) {
+		if (done[k] || players[k].is_ai) {
+			continue;
+		}
+		std::fill(sight.begin(), sight.end(), -1);
+		for (const Ref<Entity> &e : list) {
+			if (!e->dead && allied(e->owner_id, k)) {
+				sight[e->hex] = std::max(sight[e->hex], e->sight);
+			}
+		}
+		PackedByteArray visible;
+		visible.resize(n);
+		visible.fill(0);
+		PackedByteArray explored = players[k].explored;
+		uint8_t *vis = visible.ptrw();
+		uint8_t *expl = explored.ptrw();
+		for (int hx = 0; hx < n; hx++) {
+			if (sight[hx] < 0) {
+				continue;
+			}
+			for (int j : near(hx, sight[hx] + height[hx])) {
+				vis[j] = std::max<uint8_t>(vis[j], 1);
+				expl[j] = 1;
+			}
+			for (int j : near(hx, 1)) {
+				vis[j] = 2;
+				expl[j] = 1;
+			}
+		}
+		for (size_t m = k; m < players.size(); m++) {
+			if (players[m].is_ai || players[m].team != players[k].team) {
+				continue;
+			}
+			done[m] = true;
+			Object *p = ps[m];
+			p->set("visible", visible);
+			p->set("explored", explored);
 		}
 	}
 	close();
-	return out;
+}
+
+// ---------------------------------------------------------------- Abfragen für KI und Auto-Modus
+
+// Steht dort ein Gegner, den pid sehen kann?
+bool SimCore::enemy_on(int hx, int pid) const {
+	for (const Entity *e : hex_units[hx]) {
+		if (!e->dead && !allied(e->owner_id, pid) && is_visible_to(e, pid)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+int SimCore::auto_target(int pid, int from, int anchor, int level, const Dictionary &claims) {
+	ERR_FAIL_INDEX_V(from, n, -1);
+	ERR_FAIL_INDEX_V(anchor, n, -1);
+	ERR_FAIL_COND_V(level < 1 || level > 3, -1);
+	static const int RADIUS[4] = { 0, 3, 6, 10 };
+	const int passes = level == 1 ? 1 : 3; // ab "offensiv" weitet sich das Gebiet, wenn alles erobert ist
+	int best = -1;
+	open();
+	for (int pass = 1; pass <= passes && best < 0; pass++) {
+		const int r = RADIUS[level] * pass;
+		double best_s = INFINITY;
+		for (int dq = -r; dq <= r; dq++) {
+			for (int dr = std::max(-r, -dq - r); dr <= std::min(r, -dq + r); dr++) {
+				const int i = from_cube(cq[anchor] + dq, cr[anchor] + dr);
+				if (i < 0) {
+					continue;
+				}
+				const int own = tile_owner[i];
+				const bool friendly = own >= 0 && allied(own, pid);
+				if ((friendly && control[i] >= 100.0f) || !walkable(i) || (level == 1 && own >= 0 && !friendly)) {
+					continue;
+				}
+				// kleine feste Streuung, damit nicht alle dieselbe Richtung nehmen
+				double s = (double)dist(from, i) + (double)((int64_t(i) * 7919) % 100) * 0.003;
+				if (resource[i] == 1) {
+					s -= 4.0;
+				}
+				if (own >= 0 && !friendly) {
+					s -= 0.5;
+				}
+				if (s < best_s && !claims.has(i) && (level == 3 || !enemy_on(i, pid))) {
+					best_s = s;
+					best = i;
+				}
+			}
+		}
+	}
+	close();
+	return best;
 }
 
 // ---------------------------------------------------------------- Suchen für die KI
@@ -1109,9 +1196,10 @@ void SimCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("begin_work"), &SimCore::begin_work);
 	ClassDB::bind_method(D_METHOD("work", "dt", "upto"), &SimCore::work);
 	ClassDB::bind_method(D_METHOD("capture", "dt"), &SimCore::capture);
+	ClassDB::bind_method(D_METHOD("update_visibility"), &SimCore::update_visibility);
 	ClassDB::bind_method(D_METHOD("in_range", "src", "target"), &SimCore::in_range);
 	ClassDB::bind_method(D_METHOD("free_hex_near", "center_hex", "slots"), &SimCore::free_hex_near);
-	ClassDB::bind_method(D_METHOD("enemy_on", "hex", "pid"), &SimCore::enemy_on);
+	ClassDB::bind_method(D_METHOD("auto_target", "pid", "from", "anchor", "level", "claims"), &SimCore::auto_target);
 	ClassDB::bind_method(D_METHOD("units", "pid"), &SimCore::units);
 	ClassDB::bind_method(D_METHOD("armed_units", "pid"), &SimCore::armed_units);
 	ClassDB::bind_method(D_METHOD("idle_units", "pid"), &SimCore::idle_units);
