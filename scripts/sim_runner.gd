@@ -218,6 +218,7 @@ func _take() -> void:
 		return
 	_cur = d
 	_next = 0
+	mirror.frame = d
 	mirror.time = d["t"]
 	var g := mirror.grid
 	g.tile_owner = d["own"]

@@ -31,6 +31,8 @@ var remote := false
 var cmd_sink: Callable          # Befehle nicht selbst ausführen, sondern weitergeben (Server, SimRunner)
 ## Spiegel eines Spiels, das in einem eigenen Thread gerechnet wird (siehe SimRunner)
 var runner: SimRunner
+var frame: Dictionary = {}      # nur mit runner: neuester Stand aller Objekte, siehe unit_frame()
+var _frame_time := -1.0
 
 ## Kartenanteil über die Zeit: [Zeit, [Prozent je Spieler]], alle HIST_STEP Sekunden
 var history: Array = []
@@ -140,6 +142,30 @@ func _process(delta: float) -> void:
 		if not _step_work(Defs.TICK, part):
 			return
 		_step_end(Defs.TICK)
+
+
+## Für die Anzeige: Nummern, Felder, Orte und Werte aller Objekte auf einmal, {"id", "hex", "pos",
+## "val": je Objekt hp, Blickrichtung, Zielrichtung}. Leer, wenn es seit dem letzten Aufruf nichts Neues gibt.
+func unit_frame() -> Dictionary:
+	if runner != null:
+		var f := frame
+		frame = {}
+		return f
+	if time == _frame_time:
+		return {}
+	_frame_time = time
+	var ids := PackedInt32Array()
+	var hexes := PackedInt32Array()
+	var pos := PackedVector3Array()
+	var vals := PackedFloat32Array()
+	for e: Entity in ents.values():
+		ids.append(e.id)
+		hexes.append(e.hex)
+		pos.append(e.pos)
+		vals.append(e.hp)
+		vals.append(e.facing)
+		vals.append(e.aim)
+	return {"id": ids, "hex": hexes, "pos": pos, "val": vals}
 
 
 ## Ganzen Simulationsschritt auf einmal rechnen

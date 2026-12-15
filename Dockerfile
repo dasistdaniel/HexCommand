@@ -14,6 +14,7 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY --chown=hex:hex project.godot build.tx[t] ./
+COPY --chown=hex:hex bin ./bin
 COPY --chown=hex:hex scenes ./scenes
 COPY --chown=hex:hex scripts ./scripts
 USER hex

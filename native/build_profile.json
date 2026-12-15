@@ -1,0 +1,3 @@
+{
+	"enabled_classes": ["RenderingServer", "RefCounted", "OS", "Engine", "FileAccess", "Image", "SceneTree", "WorkerThreadPool", "XMLParser", "ClassDBSingleton"]
+}

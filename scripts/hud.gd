@@ -899,8 +899,7 @@ func _draw_overlay() -> void:
 	_dots.begin(game.ents.size() * 2)
 	for e in game.ents.values():
 		if e.kind == "unit":
-			var v: WorldView.UnitVis = view.units.get(e.id)
-			if v == null or not v.shown:
+			if not view.units.is_shown(e.id):
 				continue
 		elif not game.is_visible_to(e, pid):
 			continue

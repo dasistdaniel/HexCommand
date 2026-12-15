@@ -6,3 +6,12 @@ build/
 tools/_*.gd
 # Stand des Releases (schreibt tools/release.sh)
 build.txt
+# C++-Teile: Fremdcode und Gebautes (native/build.sh bzw. GitHub)
+native/godot-cpp/
+*.os
+*.o
+*.obj
+.sconsign.dblite
+bin/*
+!bin/*.gdextension
+!bin/*.uid

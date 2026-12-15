@@ -1,0 +1,10 @@
+[configuration]
+
+entry_symbol = "hexcore_init"
+compatibility_minimum = "4.8"
+
+[libraries]
+
+linux.x86_64 = "res://bin/libhexcore.linux.x86_64.so"
+windows.x86_64 = "res://bin/libhexcore.windows.x86_64.dll"
+macos = "res://bin/libhexcore.macos.universal.dylib"

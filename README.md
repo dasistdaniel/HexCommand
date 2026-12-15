@@ -57,6 +57,14 @@ tools/release.sh
 
 Das Skript schreibt die Versionskennung (`v<Datum>-<Commit>`) nach `build.txt`, exportiert Windows, macOS und Linux nach `build/`, lädt die drei Zips als [GitHub-Release](https://github.com/dasistdaniel/HexCommand/releases/latest) hoch und baut den Server auf mediaqualle neu. `NO_RELEASE=1` bzw. `NO_DEPLOY=1` lassen Upload bzw. Server-Update weg.
 
+**C++-Teile:** Was bei vielen Einheiten am meisten rechnet, steckt als Godot-Erweiterung in `native/` (bisher: Bewegung und Zeichnen der Einheiten, `native/src/unit_renderer.h`). Nach dem Klonen und nach Änderungen dort einmal bauen, sonst startet kein Spiel (braucht `scons` und einen C++-Compiler, lädt beim ersten Mal `godot-cpp`):
+
+```bash
+native/build.sh
+```
+
+Das baut nur für das eigene System nach `bin/`. Für Releases baut GitHub alle drei Systeme bei jedem Push, der `native/` ändert, und prüft sie in Godot (`.github/workflows/native.yml`); `tools/release.sh` holt das passende Paket ab. Test: `tools/native_test.gd`.
+
 **Versionsprüfung:** Server und Spieler vergleichen die Kennung beim Beitreten. Bei einem anderen Stand weist der Server den Spieler ab und zeigt beide Versionen und einen anklickbaren Link auf das neueste Release. Ohne `build.txt` (Entwicklung) heißt die Version „dev“. Test: `tools/version_test.gd`.
 
 Download für Freunde: https://github.com/dasistdaniel/HexCommand/releases/latest. Die Builds sind nicht signiert:

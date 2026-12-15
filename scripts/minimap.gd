@@ -112,8 +112,7 @@ func _draw_units() -> void:
 			if game.is_visible_to(e, pid):
 				blds.append(e)
 			continue
-		var v: WorldView.UnitVis = view.units.get(e.id)
-		if v == null or not v.seen:
+		if not view.units.is_seen(e.id):
 			continue
 		var c: Color = light[e.owner_id]
 		if any_sel and view.selected.has(e.id):

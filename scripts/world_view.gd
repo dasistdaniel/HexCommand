@@ -13,7 +13,9 @@ var local_pid := 0
 var spectator := false   # Zuschauer (Demo im Hauptmenü): alles sichtbar, kein Nebel
 var selected: Dictionary = {}
 var nodes: Dictionary = {}      # Gebäude: ID -> Node3D
-var units: Dictionary = {}      # Einheiten: ID -> UnitVis (gezeichnet in Gruppen, siehe Batch)
+## Einheiten: bewegt und zeichnet der C++-Teil (native/src/unit_renderer.h) in Gruppen, je Typ und
+## Spieler eine
+var units: RefCounted
 
 var terrain_mm: MultiMesh
 var fill_mm: MultiMesh
@@ -35,9 +37,10 @@ var fx: Array = []
 var ghost: MeshInstance3D
 var ghost_mat: StandardMaterial3D
 var _mats: Dictionary = {}
-var _batches: Dictionary = {}   # "typ|spieler" -> Batch
+var _groups: Dictionary = {}    # "typ|spieler" -> Nummer der Gruppe in units
+var _buildings: Dictionary = {} # ID -> Entity
+var _unit_mms: Array = []       # hält die MultiMeshes der Gruppen am Leben
 var _baked: Dictionary = {}     # verschmolzene Modelle: "typ|spieler" -> {"body", "Turret", "Rotor"}
-var _ring_batches: Array = []   # Auswahlringe: [Infanterie, Fahrzeuge]
 var _bake_mat: StandardMaterial3D
 var _fx_mm: MultiMesh
 var tile_key := PackedInt64Array()   # zuletzt gezeichneter Zustand je Feld (auch für die Minikarte)
@@ -47,35 +50,6 @@ const UNIT_SCALE := 1.3
 const TILE_SECS := 0.2          # in dieser Zeit werden alle Felder einmal geprüft
 const FX_SECS := 0.6
 const FX_MAX := 600             # höchstens so viele Explosionen gleichzeitig
-
-
-## Eine dargestellte Einheit: geglättete Position und Drehung
-class UnitVis:
-	var pos := Vector3.ZERO
-	var rot := 0.0
-	var tur := 0.0      # Turm, relativ zum Rumpf
-	var spin := 0.0     # Rotor
-	var ring := 0       # 0 = Infanterie, 1 = Fahrzeug (Größe des Auswahlrings)
-	var batch: Batch
-	var seen := false   # nicht im Nebel
-	var shown := false  # nicht im Nebel und im Bild
-
-
-## Alle Einheiten eines Typs und Spielers: je Teil ein MultiMesh, das jedes Bild neu gefüllt wird
-class Batch:
-	var body: MultiMesh
-	var part: MultiMesh         # Turm oder Rotor (oder null)
-	var part_pos := Vector3.ZERO
-	var rotor := false
-	var total := 0              # vorhandene Einheiten
-	var used := 0               # in diesem Bild gezeichnete
-
-	func reserve(n: int) -> void:
-		if n > body.instance_count:
-			var cap := maxi(16, n * 2)
-			body.instance_count = cap
-			if part != null:
-				part.instance_count = cap
 
 
 func setup(g: GameState, pid: int) -> void:
@@ -111,13 +85,18 @@ func setup(g: GameState, pid: int) -> void:
 	_fx_mm = _mm_instance(ball, FX_MAX, fm, false)
 	_fx_mm.visible_instance_count = 0
 	_fx_mm.custom_aabb = _map_aabb()
+	var rings: Array = []           # Auswahlringe: [Infanterie, Fahrzeuge]
 	for r in [0.2, 0.38]:
 		var ring := TorusMesh.new()
 		ring.inner_radius = r * 0.85
 		ring.outer_radius = r
-		var b := Batch.new()
-		b.body = _unit_mm(ring, _mat(Color(0.3, 1.0, 0.3), true), false)
-		_ring_batches.append(b)
+		rings.append(_unit_mm(ring, _mat(Color(0.3, 1.0, 0.3), true), false))
+	var forest := PackedByteArray()
+	forest.resize(grid.n)
+	for i in grid.n:
+		forest[i] = 1 if grid.terrain[i] == Defs.T_FOREST else 0
+	units = ClassDB.instantiate("UnitRenderer")
+	units.setup(forest, UNIT_SCALE, rings[0].get_rid(), rings[1].get_rid())
 	ghost = MeshInstance3D.new()
 	ghost.mesh = prism_mesh(0.9)
 	ghost.scale = Vector3(1, 0.5, 1)
@@ -449,89 +428,41 @@ func _update_fx(delta: float) -> void:
 
 
 func _sync_entities(delta: float) -> void:
-	var k := clampf(delta * 12.0, 0.0, 1.0)
-	var cam := get_viewport().get_camera_3d()
-	# Bildränder als Ebenen (links, oben, rechts, unten): was weiter als 2 außerhalb liegt, wird nicht gezeichnet
-	var edges: Array[Plane] = []
-	if cam != null:
-		edges.assign(cam.get_frustum().slice(2, 6))
-	for b in _batches.values():
-		b.used = 0
-	for b in _ring_batches:
-		b.used = 0
-		b.reserve(selected.size())
-	var any_sel := not selected.is_empty()
+	_take_stand()
+	for id in _buildings.keys():
+		_sync_building(_buildings[id], clampf(delta * 12.0, 0.0, 1.0))
 	# Sicht wie GameState.is_visible_to, hier für alle Einheiten auf einmal
 	var me: PlayerState = game.players[local_pid]
-	var sight := me.visible
-	var open: Array[bool] = []     # Spieler, deren Einheiten immer zu sehen sind
+	var open := PackedByteArray()  # Spieler, deren Einheiten immer zu sehen sind
 	for p in game.players:
-		open.append(spectator or me.is_ai or p.team == me.team)
-	for e in game.ents.values():
-		if e.kind != "unit":
-			_sync_building(e, k)
+		open.append(1 if spectator or me.is_ai or p.team == me.team else 0)
+	# Bildränder als Ebenen (links, oben, rechts, unten): was weiter als 2 außerhalb liegt, wird nicht gezeichnet
+	var cam := get_viewport().get_camera_3d()
+	var edges: Array = cam.get_frustum().slice(2, 6) if cam != null else []
+	units.update(delta, edges, open, me.visible, PackedInt32Array(selected.keys()))
+
+
+## Neuen Stand der Simulation an den C++-Teil geben, Neues anlegen, Verschwundenes entfernen
+func _take_stand() -> void:
+	var f := game.unit_frame()
+	if f.is_empty():
+		return   # seit dem letzten Bild hat sich nichts getan
+	for id in units.sync(f["id"], f["hex"], f["pos"], f["val"]):
+		if _buildings.has(id):
 			continue
-		var v: UnitVis = units.get(e.id)
-		if v == null:
-			v = _add_unit(e)
-		var target: Vector3 = e.pos
-		var seen := open[e.owner_id]
-		if not seen:
-			var lvl := sight[e.hex]
-			seen = lvl > 0 and (lvl > 1 or e.air or grid.terrain[e.hex] != Defs.T_FOREST)
-		var off := not seen
-		for pl in edges:
-			if pl.distance_to(target) > 2.0:
-				off = true
-				break
-		v.seen = seen
-		v.shown = not off
-		if off:
-			v.pos = target
-			v.rot = e.facing
+		var e: Entity = game.ents.get(id)
+		if e == null:
 			continue
-		var p := v.pos.lerp(target, k)
-		var rot := lerp_angle(v.rot, e.facing, k)
-		v.pos = p
-		v.rot = rot
-		var c := cos(rot) * UNIT_SCALE
-		var s := sin(rot) * UNIT_SCALE
-		var tf := Transform3D(Vector3(c, 0, -s), Vector3(0, UNIT_SCALE, 0), Vector3(s, 0, c), p)
-		var b := v.batch
-		var i := b.used
-		b.used = i + 1
-		b.body.set_instance_transform(i, tf)
-		if b.part != null:
-			var a := rot
-			if b.rotor:
-				v.spin = fmod(v.spin + delta * 28.0, TAU)
-				a += v.spin
-			else:
-				v.tur = lerp_angle(v.tur, e.aim - rot, k)
-				a += v.tur
-			var c2 := cos(a) * UNIT_SCALE
-			var s2 := sin(a) * UNIT_SCALE
-			b.part.set_instance_transform(i, Transform3D(Vector3(c2, 0, -s2), Vector3(0, UNIT_SCALE, 0), Vector3(s2, 0, c2), tf * b.part_pos))
-		if any_sel and selected.has(e.id):
-			var rb: Batch = _ring_batches[v.ring]
-			rb.body.set_instance_transform(rb.used, tf.translated_local(Vector3(0, 0.03, 0)))
-			rb.used += 1
-	for b in _batches.values():
-		b.body.visible_instance_count = b.used
-		if b.part != null:
-			b.part.visible_instance_count = b.used
-	for b in _ring_batches:
-		b.body.visible_instance_count = b.used
-	# Verschwundene entfernen (nur nachsehen, wenn es mehr sind als im Spiel)
-	if nodes.size() + units.size() > game.ents.size():
-		for id in nodes.keys():
-			if not game.ents.has(id):
+		if e.is_bld:
+			_buildings[id] = e
+		else:
+			units.add_unit(id, _group(e), e.owner_id, 0 if e.infantry else 1, e.air, e.hex, e.pos, e.facing, e.aim)
+	for id in _buildings.keys():
+		if not game.ents.has(id):
+			_buildings.erase(id)
+			if nodes.has(id):
 				nodes[id].queue_free()
 				nodes.erase(id)
-		for id in units.keys():
-			if not game.ents.has(id):
-				units[id].batch.total -= 1
-				units.erase(id)
 
 
 func _sync_building(e: Entity, k: float) -> void:
@@ -549,43 +480,23 @@ func _sync_building(e: Entity, k: float) -> void:
 	(nd.get_node("Sel") as Node3D).visible = selected.has(e.id)
 
 
-func _add_unit(e: Entity) -> UnitVis:
-	var v := UnitVis.new()
-	v.pos = e.pos
-	v.rot = e.facing
-	v.ring = 0 if e.is_infantry() else 1
+## Gruppe, in der diese Einheit gezeichnet wird
+func _group(e: Entity) -> int:
 	var key := "%s|%d" % [e.type, e.owner_id]
-	var b: Batch = _batches.get(key)
-	if b == null:
+	if not _groups.has(key):
 		var parts := _bake(e)
-		b = Batch.new()
-		b.body = _unit_mm(parts["body"], _bake_mat, true)
-		b.rotor = parts.has("Rotor")
-		var pn := "Rotor" if b.rotor else "Turret"
+		var pn := "Rotor" if parts.has("Rotor") else "Turret"
+		var body := _unit_mm(parts["body"], _bake_mat, true)
+		var part := RID()
 		if parts.has(pn):
-			b.part = _unit_mm(parts[pn], _bake_mat, true)
-			b.part_pos = parts[pn + "_pos"]
-		_batches[key] = b
-	b.total += 1
-	if b.total > b.body.instance_count:
-		# Vergrößern leert den Puffer: die in diesem Bild schon gesetzten Plätze übernehmen
-		var keep: Array = []
-		for i in b.used:
-			keep.append([b.body.get_instance_transform(i), b.part.get_instance_transform(i) if b.part != null else null])
-		b.reserve(b.total)
-		for i in b.used:
-			b.body.set_instance_transform(i, keep[i][0])
-			if b.part != null:
-				b.part.set_instance_transform(i, keep[i][1])
-	v.batch = b
-	units[e.id] = v
-	return v
+			part = _unit_mm(parts[pn], _bake_mat, true).get_rid()
+		_groups[key] = units.add_group(body.get_rid(), part, parts.get(pn + "_pos", Vector3.ZERO), pn == "Rotor")
+	return _groups[key]
 
 
 ## Wo ein Objekt gerade zu sehen ist (geglättet), für Lebensbalken und Auswahl
 func world_pos(e: Entity) -> Vector3:
-	var v: UnitVis = units.get(e.id)
-	return e.pos if v == null else v.pos
+	return units.get_pos(e.id) if units.has(e.id) else e.pos
 
 
 func _map_aabb() -> AABB:
@@ -604,6 +515,7 @@ func _unit_mm(mesh: Mesh, mat: Material, shadows: bool) -> MultiMesh:
 	if not shadows:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+	_unit_mms.append(mm)
 	return mm
 
 
