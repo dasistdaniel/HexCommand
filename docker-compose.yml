@@ -7,6 +7,7 @@ services:
     image: hexcommand-server
     container_name: hexcommand
     restart: unless-stopped
+    init: true   # reicht das Stoppsignal weiter, sonst wartet jedes Update 10 Sekunden
     environment:
       HEX_NAME: "HexCommand"
       HEX_PORT: "2612"

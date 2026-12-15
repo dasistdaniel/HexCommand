@@ -75,6 +75,9 @@ func _process(delta: float) -> void:
 func _send(to: int, msg: Array, mode := MultiplayerPeer.TRANSFER_MODE_RELIABLE, channel := 0) -> void:
 	if peer == null:
 		return
+	var p := peer.get_peer(to)
+	if p == null or p.get_state() != ENetPacketPeer.STATE_CONNECTED:
+		return   # gerade getrennt, die Meldung dazu kommt noch
 	peer.set_target_peer(to)
 	peer.set_transfer_mode(mode)
 	peer.set_transfer_channel(channel)
