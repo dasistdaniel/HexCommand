@@ -1,3 +1,5 @@
+#include "entity.h"
+#include "sim_core.h"
 #include "unit_renderer.h"
 
 #include <gdextension_interface.h>
@@ -8,6 +10,8 @@ using namespace godot;
 
 static void init(ModuleInitializationLevel level) {
 	if (level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		GDREGISTER_CLASS(Entity);
+		GDREGISTER_CLASS(SimCore);
 		GDREGISTER_CLASS(UnitRenderer);
 	}
 }

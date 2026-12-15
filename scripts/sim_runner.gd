@@ -125,33 +125,10 @@ func _loop() -> void:
 
 ## Kopie des Stands für den Hauptthread ablegen
 func _publish() -> void:
-	var es := sim.ents.values()
-	var n := es.size()
-	var ids := PackedInt32Array()
-	var hexes := PackedInt32Array()
-	var pos := PackedVector3Array()
-	var vals := PackedFloat32Array()     # hp, Blickrichtung, Zielrichtung
-	var marks := PackedByteArray()       # Auto-Modus + 8 * Verband
-	ids.resize(n)
-	hexes.resize(n)
-	pos.resize(n)
-	vals.resize(n * 3)
-	marks.resize(n)
-	var fresh: Array = []
-	var last := _last_id
-	for k in n:
-		var e: Entity = es[k]
-		ids[k] = e.id
-		hexes[k] = e.hex
-		pos[k] = e.pos
-		var j := k * 3
-		vals[j] = e.hp
-		vals[j + 1] = e.facing
-		vals[j + 2] = e.aim
-		marks[k] = e.auto_mode + 8 * e.squad
-		if e.id > last:
-			fresh.append([e.id, e.type, e.owner_id, e.is_bld])
-			_last_id = maxi(_last_id, e.id)
+	var frame := SimCore.snapshot(sim.ents, _last_id)
+	var fresh: Array = frame["fresh"]
+	if not fresh.is_empty():
+		_last_id = fresh[-1][0]   # Nummern steigen
 	var pl: Array = []
 	for p: PlayerState in sim.players:
 		var a := [p.income, p.tiles, p.res_tiles, p.percent, p.alive]
@@ -160,9 +137,9 @@ func _publish() -> void:
 				p.prod_squad, p.counts.duplicate(), p.visible.duplicate(), p.explored.duplicate()])
 		pl.append(a)
 	var g := sim.grid
-	var frame := {"t": sim.time, "id": ids, "hex": hexes, "pos": pos, "val": vals, "mark": marks, "pl": pl,
+	frame.merge({"t": sim.time, "pl": pl,
 		"own": g.tile_owner.duplicate(), "ctl": g.control.duplicate(), "cap": g.capturer.duplicate(),
-		"bld": g.building.duplicate(), "occ": g.occ.duplicate()}
+		"bld": g.building.duplicate(), "occ": g.occ.duplicate()})
 	var evs := sim.events
 	sim.events = []
 	var sigs := _sim_signals
@@ -298,23 +275,5 @@ func _set_values(e: Entity, d: Dictionary, k: int) -> void:
 
 ## Werte der nächsten 'count' Objekte übernehmen
 func _apply(count: int) -> void:
-	var ids: PackedInt32Array = _cur["id"]
-	var hexes: PackedInt32Array = _cur["hex"]
-	var pos: PackedVector3Array = _cur["pos"]
-	var vals: PackedFloat32Array = _cur["val"]
-	var marks: PackedByteArray = _cur["mark"]
-	var ents := mirror.ents
-	var upto := mini(ids.size(), _next + count)
-	for k in range(_next, upto):
-		# wie _set_values(), hier ausgeschrieben, weil es für alle Einheiten läuft
-		var e: Entity = ents[ids[k]]
-		e.hex = hexes[k]
-		e.pos = pos[k]
-		var j := k * 3
-		e.hp = vals[j]
-		e.facing = vals[j + 1]
-		e.aim = vals[j + 2]
-		var m := marks[k]
-		e.auto_mode = m % 8
-		e.squad = m / 8
-	_next = upto
+	SimCore.apply(mirror.ents, _cur, _next, count)
+	_next = mini(_cur["id"].size(), _next + count)

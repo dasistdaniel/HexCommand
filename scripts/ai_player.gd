@@ -219,7 +219,7 @@ func _army() -> void:
 
 	# Verteidigung: Gegner nahe der eigenen Gebäude
 	if _def_t <= 0.0:
-		var threat := _threat()
+		var threat := game.core.threat(pid, 5)   # Feld des ältesten Gegners nahe einem eigenen Gebäude
 		if threat >= 0:
 			_def_t = 6.0
 			var near: Array = mine.filter(func(u): return g.dist(u.hex, threat) <= 12)
@@ -238,20 +238,6 @@ func _army() -> void:
 	for u in mine:
 		if _is_idle(u):
 			_idle.append(u)
-
-
-## Feld des Gegners, der am längsten lebt und nahe an einem eigenen Gebäude steht, -1 = keiner
-func _threat() -> int:
-	var others := ~(1 << game.teams[pid])
-	var first: Entity = null
-	for b: Entity in _my_buildings():
-		for j in game.grid.in_radius(b.hex, 5):
-			if game.hex_teams[j] & others == 0:
-				continue
-			for e: Entity in game.hex_units.get(j, []):
-				if not e.dead and not game.allied(e.owner_id, pid) and (first == null or e.id < first.id):
-					first = e
-	return first.hex if first != null else -1
 
 
 ## Ohne Befehl und, bei Bodeneinheiten, auf gesichertem eigenen Feld

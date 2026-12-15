@@ -1,7 +1,7 @@
 class_name HexGrid
 extends RefCounted
 ## Hexfeld-Karte: "pointy-top" Hexfelder, gespeichert im "odd-r"-Raster.
-## Enthält Gelände, Besitz/Eroberung, Belegung und die Wegfindung.
+## Enthält Gelände, Besitz/Eroberung, Belegung und die Wegfindung. SimCore (C++) arbeitet auf denselben Feldern.
 
 const NB_EVEN := [[1, 0], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]]
 const NB_ODD := [[1, 0], [1, -1], [0, -1], [-1, 0], [0, 1], [1, 1]]
@@ -27,14 +27,9 @@ var _tops := PackedFloat32Array()     # Höhen und Tempo je Feld, fest sobald di
 var _speeds := PackedFloat32Array()
 const CACHE_RADIUS := 12
 const RING_CACHE := 20
-const BLOCK := 4                      # Kantenlänge der groben Blöcke, siehe near_blocks()
 var _radius_cache: Array = []         # Radius -> Feld -> Felder im Umkreis
 var _ring_cache: Array = []           # Abstand -> Feld -> Felder mit genau diesem Abstand
-var _near_cache: Array = []           # wie _radius_cache, aber von innen nach außen sortiert
-var _block_cache: Array = []          # Radius -> Feld -> Blöcke, die der Umkreis berührt
 var _wide_cache: Dictionary = {}       # große Umkreise: nur die zuletzt gebrauchten
-var block := PackedInt32Array()       # Feld -> Block
-var block_n := 0
 
 
 func _init(width: int, hgt: int) -> void:
@@ -66,14 +61,8 @@ func _init(width: int, hgt: int) -> void:
 	empty.resize(n)
 	for k in CACHE_RADIUS + 1:
 		_radius_cache.append(empty.duplicate())
-		_near_cache.append(empty.duplicate())
-		_block_cache.append(empty.duplicate())
 	for k in RING_CACHE + 1:
 		_ring_cache.append(empty.duplicate())
-	var block_w := (w + BLOCK - 1) / BLOCK
-	block_n = block_w * ((h + BLOCK - 1) / BLOCK)
-	for i in n:
-		block.append((i / w) / BLOCK * block_w + (i % w) / BLOCK)
 	for row in h:
 		for col in w:
 			var i := row * w + col
@@ -124,23 +113,6 @@ func _calc_top_y(i: int) -> float:
 
 func map_center() -> Vector3:
 	return Vector3(w * Defs.HEX_W * 0.5, 0.0, h * Defs.ROW_H * 0.5)
-
-
-## Nachbarfelder von i, die zur Kartenmitte hin zuerst. Von gleich nahen kommt das im Uhrzeigersinn
-## zuerst: so ist die Reihenfolge an allen gedrehten Startplätzen dieselbe.
-func nbs_inward(i: int) -> Array:
-	var mid := Vector2(px[0] + px[n - 1], pz[0] + pz[n - 1]) * 0.5
-	if terrain[0] == Defs.T_VOID:   # Sechseck-Karte
-		var m := idx(w >> 1, h >> 1)
-		mid = Vector2(px[m], pz[m])
-	var here := Vector2(px[i], pz[i])
-	var to_mid := mid - here
-	var keyed: Array = []
-	for j in nbs[i]:
-		var at := Vector2(px[j], pz[j])
-		keyed.append([snappedf(at.distance_to(mid), 0.01) - signf(snappedf(to_mid.cross(at - here), 0.01)) * 0.001, j])
-	keyed.sort()
-	return keyed.map(func(k): return k[1])
 
 
 func center(i: int) -> Vector3:
@@ -239,46 +211,6 @@ func _calc_in_radius(i: int, radius: int) -> PackedInt32Array:
 			if j >= 0:
 				out.append(j)
 	return out
-
-
-## Felder im Umkreis, nach Abstand sortiert (bei gleichem Abstand wie in_radius)
-func near(i: int, radius: int) -> PackedInt32Array:
-	if radius > CACHE_RADIUS:
-		return _calc_near(i, radius)
-	var c: Array = _near_cache[radius]
-	if c[i] == null:
-		c[i] = _calc_near(i, radius)
-	return c[i]
-
-
-func _calc_near(i: int, radius: int) -> PackedInt32Array:
-	var by_dist: Array = []
-	for k in radius + 1:
-		by_dist.append(PackedInt32Array())
-	for j in in_radius(i, radius):
-		by_dist[dist(i, j)].append(j)
-	var out := PackedInt32Array()
-	for l in by_dist:
-		out.append_array(l)
-	return out
-
-
-## Grobe Blöcke, die der Umkreis berührt: damit lässt sich schnell ausschließen, dass dort
-## jemand steht
-func near_blocks(i: int, radius: int) -> PackedInt32Array:
-	if radius > CACHE_RADIUS:
-		return _calc_near_blocks(i, radius)
-	var c: Array = _block_cache[radius]
-	if c[i] == null:
-		c[i] = _calc_near_blocks(i, radius)
-	return c[i]
-
-
-func _calc_near_blocks(i: int, radius: int) -> PackedInt32Array:
-	var seen := {}
-	for j in in_radius(i, radius):
-		seen[block[j]] = true
-	return PackedInt32Array(seen.keys())
 
 
 func setup_astar() -> void:

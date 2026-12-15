@@ -45,6 +45,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           "$exe" --headless --path . --import
           "$exe" --headless --path . --script res://tools/native_test.gd
+          "$exe" --headless --path . --script res://tools/thread_test.gd
       - uses: actions/upload-artifact@v7
         with:
           name: teil-${{ matrix.name }}

@@ -15,9 +15,7 @@ var next_id := 1
 var commands: Array = []
 var events: Array = []          # für die Grafik: Schüsse, Explosionen
 var teams := PackedInt32Array()  # Spieler -> Team (wie players[i].team, schneller zu lesen)
-var hex_units: Dictionary = {}  # Feld -> Array der Einheiten dort (Stand: Beginn des Schritts)
-var hex_teams := PackedInt64Array()   # Feld -> Teams, die dort etwas stehen haben (ein Bit je Team)
-var block_teams := PackedInt64Array() # dasselbe je Block (HexGrid.block)
+var core := SimCore.new()       # C++-Teil (native/src/sim_core.h): bewegt Einheiten, sucht Ziele, schießt, erobert
 var ais: Array = []
 var win_percent := 60.0
 var walkable_total := 1
@@ -40,34 +38,24 @@ const HIST_STEP := 5.0
 var _hist_t := 0.0
 var _acc := 0.0
 var _busy := false             # ein Schritt ist begonnen, aber noch nicht zu Ende gerechnet
-var _work: Array = []          # Objekte dieses Schritts
-var _work_i := 0
+var _work_n := 0               # Objekte, die in diesem Schritt dran sind
 var _ai_i := 0
 const AI_WEIGHT := 40          # eine KI zählt beim Verteilen so viel wie 40 Einheiten
 var _income_t := 0.0
 var _stats_t := 0.0
 var _vis_t := 0.0
-var _alarm_t: Dictionary = {}
 var _auto_t := 0.0
 var _next_group := 1
 var _auto_claims: Dictionary = {}   # Spieler -> {Feld: Ablaufzeit}
-var _inf_slots: Array = []
-var _veh_slots: Array = []
 
 
 func setup(cfg: Dictionary) -> void:
-	_inf_slots.append(Vector2.ZERO)
-	for k in 6:
-		_inf_slots.append(Vector2.from_angle(PI / 3.0 * k + PI / 6.0) * 0.34)
-	for k in 12:
-		_inf_slots.append(Vector2.from_angle(PI / 6.0 * k) * 0.64)
-	_veh_slots = [Vector2(-0.36, -0.34), Vector2(0.36, 0.34), Vector2(0.36, -0.34), Vector2(-0.36, 0.34), Vector2.ZERO]
-
 	grid = HexGrid.new(cfg["w"], cfg["h"])
 	var pcfgs: Array = cfg["players"]
 	var starts: Array = MapGen.generate_hex(grid, cfg["seed"], pcfgs.size()) if cfg.get("hex", false) \
 		else MapGen.generate(grid, cfg["seed"], pcfgs.size())
 	grid.setup_astar()
+	_setup_core()
 	win_percent = cfg["win"]
 	walkable_total = 0
 	for i in grid.n:
@@ -116,6 +104,18 @@ func setup(cfg: Dictionary) -> void:
 	running = true
 
 
+func _setup_core() -> void:
+	# Plätze der Einheiten innerhalb eines Felds
+	var inf := PackedVector2Array([Vector2.ZERO])
+	for k in 6:
+		inf.append(Vector2.from_angle(PI / 3.0 * k + PI / 6.0) * 0.34)
+	for k in 12:
+		inf.append(Vector2.from_angle(PI / 6.0 * k) * 0.64)
+	var veh := PackedVector2Array([Vector2(-0.36, -0.34), Vector2(0.36, 0.34), Vector2(0.36, -0.34), Vector2(-0.36, 0.34), Vector2.ZERO])
+	core.setup(self, grid, {"hex_w": Defs.HEX_W, "fly_height": Defs.FLY_HEIGHT, "capacity": Defs.HEX_CAPACITY,
+		"cap_base": Defs.CAPTURE_BASE, "cap_per_power": Defs.CAPTURE_PER_POWER, "cap_max": Defs.CAPTURE_MAX}, inf, veh)
+
+
 func submit_command(cmd: Dictionary) -> void:
 	if cmd_sink.is_valid():
 		cmd_sink.call(cmd)
@@ -144,8 +144,8 @@ func _process(delta: float) -> void:
 		_step_end(Defs.TICK)
 
 
-## Für die Anzeige: Nummern, Felder, Orte und Werte aller Objekte auf einmal, {"id", "hex", "pos",
-## "val": je Objekt hp, Blickrichtung, Zielrichtung}. Leer, wenn es seit dem letzten Aufruf nichts Neues gibt.
+## Für die Anzeige: Stand aller Objekte, siehe SimCore.snapshot(). Leer, wenn es seit dem letzten
+## Aufruf nichts Neues gibt.
 func unit_frame() -> Dictionary:
 	if runner != null:
 		var f := frame
@@ -154,18 +154,7 @@ func unit_frame() -> Dictionary:
 	if time == _frame_time:
 		return {}
 	_frame_time = time
-	var ids := PackedInt32Array()
-	var hexes := PackedInt32Array()
-	var pos := PackedVector3Array()
-	var vals := PackedFloat32Array()
-	for e: Entity in ents.values():
-		ids.append(e.id)
-		hexes.append(e.hex)
-		pos.append(e.pos)
-		vals.append(e.hp)
-		vals.append(e.facing)
-		vals.append(e.aim)
-	return {"id": ids, "hex": hexes, "pos": pos, "val": vals}
+	return SimCore.snapshot(ents, next_id)
 
 
 ## Ganzen Simulationsschritt auf einmal rechnen
@@ -196,36 +185,24 @@ func _step_begin(dt: float) -> void:
 			if p.alive:
 				p.credits += p.income
 				p.stats["earned"] += p.income
-	_work = ents.values()
-	_work_i = 0
+	_work_n = core.begin_work()
 	_ai_i = 0
 
 
 ## KIs und Objekte bis zum Anteil part (0..1) des Schritts abarbeiten; true = alles erledigt
 func _step_work(dt: float, part: float) -> bool:
 	var ai_n := ais.size()
-	var total := ai_n * AI_WEIGHT + _work.size()
+	var total := ai_n * AI_WEIGHT + _work_n
 	var upto := total if part >= 1.0 else int(total * part)
 	while _ai_i < ai_n and _ai_i * AI_WEIGHT < upto:
 		ais[_ai_i].update(dt)
 		_ai_i += 1
-	var last := mini(upto - ai_n * AI_WEIGHT, _work.size())
-	while _work_i < last:
-		var e: Entity = _work[_work_i]
-		_work_i += 1
-		if e.dead:
-			continue
-		if e.is_bld:
-			_update_building(e, dt)
-		else:
-			_update_unit(e, dt)
-	return _ai_i >= ai_n and _work_i >= _work.size()
+	return core.work(dt, upto - ai_n * AI_WEIGHT) and _ai_i >= ai_n
 
 
 func _step_end(dt: float) -> void:
 	_busy = false
-	_work = []
-	_update_capture(dt)
+	core.capture(dt)
 	_stats_t += dt
 	if _stats_t >= 0.5:
 		_stats_t = 0.0
@@ -327,6 +304,7 @@ func spawn_building(pid: int, type: String, hx: int) -> Entity:
 	grid.control[hx] = 100.0
 	grid.capturer[hx] = -1
 	ents[e.id] = e
+	core.add(e)
 	return e
 
 
@@ -346,26 +324,8 @@ func spawn_unit(pid: int, type: String, hx: int, from_pos: Vector3) -> Entity:
 	e.facing = fmod(e.id * 2.4, TAU)   # bunt gemischt, ohne den gemeinsamen Zufall (Threads)
 	grid.occ[hx] += int(e.def["slots"])
 	ents[e.id] = e
+	core.add(e)
 	return e
-
-
-func _kill(e: Entity) -> void:
-	if e.dead:
-		return
-	e.dead = true
-	if e.owner_id >= 0 and e.owner_id < players.size():
-		players[e.owner_id].stats["units_lost" if e.kind == "unit" else "bld_lost"] += 1
-	if e.kind == "unit":
-		var s := int(e.def["slots"])
-		grid.occ[e.hex] -= s
-		if e.next_hex >= 0:
-			grid.occ[e.next_hex] -= s
-	else:
-		grid.building[e.hex] = 0
-		grid.set_blocked(e.hex, false)
-	ents.erase(e.id)
-	var size := 1.6 if e.kind == "building" else (0.35 if e.is_infantry() else 0.8)
-	events.append({"t": "boom", "p": e.pos, "s": size, "h": e.hex})
 
 
 # ---------------------------------------------------------------- Befehle
@@ -602,7 +562,7 @@ func _auto_target(pid: int, from: int, anchor: int, level: int) -> int:
 				continue
 			if level == 1 and own >= 0 and not friendly:
 				continue
-			if level < 3 and _enemy_on(i, pid):
+			if level < 3 and core.enemy_on(i, pid):
 				continue
 			var s := float(grid.dist(from, i)) + float((i * 7919) % 100) * 0.003
 			if grid.resource[i] == 1:
@@ -615,13 +575,6 @@ func _auto_target(pid: int, from: int, anchor: int, level: int) -> int:
 		if best >= 0:
 			return best
 	return -1
-
-
-func _enemy_on(hx: int, pid: int) -> bool:
-	for e: Entity in hex_units.get(hx, []):
-		if not e.dead and not allied(e.owner_id, pid) and is_visible_to(e, pid):
-			return true
-	return false
 
 
 func _move_to(u: Entity, dest: int) -> void:
@@ -697,12 +650,9 @@ func _cmd_place(p: PlayerState, item: String, hx: int) -> void:
 # ---------------------------------------------------------------- Produktion
 
 func _update_counts() -> void:
+	var counts := core.building_counts(players.size())
 	for p in players:
-		p.counts = {}
-	for e: Entity in ents.values():
-		if e.is_bld:
-			var c: Dictionary = players[e.owner_id].counts
-			c[e.type] = c.get(e.type, 0) + 1
+		p.counts = counts[p.id]
 
 
 func _update_queue(p: PlayerState, cat: String, dt: float) -> void:
@@ -785,210 +735,19 @@ func _spawn_produced(p: PlayerState, item: String) -> bool:
 	return true
 
 
+## Freies Feld bei center_hex, am liebsten zur Kartenmitte hin; -1 = keins
 func _free_hex_near(center_hex: int, slots: int) -> int:
-	var seen := {center_hex: true}
-	var queue: Array[int] = [center_hex]
-	var head := 0
-	while head < queue.size() and head < 200:
-		var c := queue[head]
-		head += 1
-		if grid.walkable(c) and grid.occ[c] + slots <= Defs.HEX_CAPACITY:
-			return c
-		# zuerst zur Kartenmitte hin: eine feste Himmelsrichtung wäre für manche Startplätze
-		# die Front und für andere der Kartenrand
-		var around := grid.nbs_inward(c) if c == center_hex else Array(grid.nbs[c])
-		for nb in around:
-			if not seen.has(nb) and grid.terrain_ok(nb):
-				seen[nb] = true
-				queue.append(nb)
-	return -1
+	return core.free_hex_near(center_hex, slots)
 
 
 # ---------------------------------------------------------------- Einheiten
 
+## Wer steht wo: Stand zu Beginn des Schritts, mit dem core rechnet
 func _rebuild_hex_units() -> void:
-	hex_units.clear()
-	if hex_teams.size() != grid.n:
-		hex_teams.resize(grid.n)
-		block_teams.resize(grid.block_n)
-	hex_teams.fill(0)
-	block_teams.fill(0)
-	var bits := PackedInt64Array()
-	for tm in teams:
-		bits.append(1 << tm)
-	var block := grid.block
-	for e: Entity in ents.values():
-		var hx := e.hex
-		var bit := bits[e.owner_id]
-		hex_teams[hx] |= bit
-		block_teams[block[hx]] |= bit
-		if e.is_bld:
-			continue
-		var l = hex_units.get(hx)
-		if l == null:
-			hex_units[hx] = [e]
-		else:
-			l.append(e)
+	core.rebuild(ents)
 
 
-func _update_unit(u: Entity, dt: float) -> void:
-	if u.cooldown > 0.0:
-		u.cooldown -= dt
-	var cmd := u.cmd
-	var hold := false
-
-	if cmd == Entity.CMD_ATTACK:
-		var t: Entity = ents.get(u.order["target"])
-		if t == null or t.dead:
-			u.order = {}
-			u.path.clear()
-			cmd = Entity.CMD_NONE
-		elif _in_range(u, t):
-			hold = true
-			_fire(u, t)
-		else:
-			u.repath_t -= dt
-			if u.repath_t <= 0.0:
-				u.repath_t = 1.0
-				_move_to(u, t.hex)
-
-	if u.armed and cmd != Entity.CMD_ATTACK:
-		if u.target_id == 0 and u.scan_t > dt:
-			u.scan_t -= dt   # kein Ziel, nächste Suche noch nicht dran
-		else:
-			var t := _current_target(u, dt)
-			if t != null:
-				_fire(u, t)
-				hold = cmd == Entity.CMD_NONE or cmd == Entity.CMD_AMOVE
-
-	if cmd == Entity.CMD_DEPLOY and u.next_hex < 0 and u.path.is_empty():
-		_deploy(u)
-		return
-
-	if u.air:
-		_advance_air(u, dt, not hold)
-	elif not u.at_rest or not (hold or u.path.is_empty()):
-		_advance(u, dt, not hold)
-
-	if (cmd == Entity.CMD_MOVE or cmd == Entity.CMD_AMOVE) and u.next_hex < 0 and u.path.is_empty():
-		u.order = {}
-
-
-## Flieger: Luftlinie zum Ziel über jedes Gelände, ohne Platz auf den Feldern zu belegen
-func _advance_air(u: Entity, dt: float, allow_step: bool) -> void:
-	if allow_step and not u.path.is_empty():
-		var c := grid.center(u.goal)
-		var to := Vector3(c.x + u.slot.x - u.pos.x, 0.0, c.z + u.slot.y - u.pos.z)
-		var d := to.length()
-		var st := u.speed * Defs.HEX_W * dt
-		if d <= st:
-			u.pos.x += to.x
-			u.pos.z += to.z
-			u.path.clear()
-		else:
-			u.pos += to / d * st
-			u.facing = atan2(to.x, to.z)
-		var h := grid.pick(u.pos.x, u.pos.z)
-		if h >= 0:
-			u.hex = h
-	u.pos.y = lerpf(u.pos.y, grid.top_y(u.hex) + Defs.FLY_HEIGHT, 0.12)
-
-
-func _advance(u: Entity, dt: float, allow_step: bool) -> void:
-	if u.at_rest:
-		if not allow_step or u.path.is_empty():
-			return
-		u.at_rest = false
-	var slots := u.slots
-	if u.next_hex < 0 and allow_step and not u.path.is_empty():
-		var nh: int = u.path[0]
-		if not grid.walkable(nh):
-			u.path = grid.find_path(u.hex, u.goal)
-			return
-		if grid.occ[nh] + slots <= Defs.HEX_CAPACITY:
-			grid.occ[nh] += slots
-			u.next_hex = nh
-			u.to_pos = grid.center(nh)
-			u.to_speed = u.speed * Defs.HEX_W * grid.speed_factor(nh)
-			u.path.pop_front()
-			u.wait_t = 0.0
-			u.settled = false
-		else:
-			u.wait_t += dt
-			if u.wait_t > 0.8:
-				u.wait_t = 0.0
-				if u.path.size() == 1:
-					var alt := _free_hex_near(nh, slots)
-					if alt >= 0 and alt != u.hex:
-						u.goal = alt
-						u.path = grid.find_path(u.hex, alt)
-					else:
-						u.path.clear()
-				else:
-					u.path = grid.find_path(u.hex, u.goal, nh)
-
-	var pos := u.pos
-	var tp := u.to_pos
-	if u.next_hex >= 0:
-		var to := Vector3(tp.x - pos.x, 0.0, tp.z - pos.z)
-		var d := to.length()
-		var st := u.to_speed * dt
-		if d <= st:
-			u.pos = tp
-			grid.occ[u.hex] -= slots
-			u.hex = u.next_hex
-			u.next_hex = -1
-		else:
-			pos += to / d * st
-			u.facing = atan2(to.x, to.z)
-			# Höhe des Felds, über dem die Einheit gerade ist (das nähere der beiden)
-			var hx := u.hex
-			var dx := pos.x - grid.px[hx]
-			var dz := pos.z - grid.pz[hx]
-			pos.y = lerpf(pos.y, grid.top_y(hx) if dx * dx + dz * dz < to.x * to.x + to.z * to.z else tp.y, 0.3)
-			u.pos = pos
-	else:
-		if not u.settled:
-			u.slot = _pick_slot(u)
-			u.settled = true
-			var c := grid.center(u.hex)
-			tp = Vector3(c.x + u.slot.x, c.y, c.z + u.slot.y)
-			u.to_pos = tp
-			u.to_speed = u.speed * Defs.HEX_W * 0.6
-		var to2 := Vector3(tp.x - pos.x, 0.0, tp.z - pos.z)
-		var d2 := to2.length()
-		if d2 > 0.01:
-			var st2 := u.to_speed * dt
-			if d2 <= st2:
-				pos = tp
-			else:
-				pos += to2 / d2 * st2
-				u.facing = atan2(to2.x, to2.z)
-		pos.y = lerpf(pos.y, tp.y, 0.3)
-		u.pos = pos
-		if d2 <= 0.01 and absf(pos.y - tp.y) < 0.001:
-			u.at_rest = true
-
-
-func _pick_slot(u: Entity) -> Vector2:
-	var others: Array = []
-	var ids: Array = hex_units.get(u.hex, [])
-	for o: Entity in ids:
-		if o != u and not o.dead and o.settled and o.hex == u.hex and o.next_hex < 0:
-			others.append(o.slot)
-	var cands: Array = _inf_slots if u.is_infantry() else _veh_slots
-	var best: Vector2 = cands[0]
-	var best_d := -1.0
-	for c in cands:
-		var md := 10.0
-		for s in others:
-			md = minf(md, c.distance_to(s))
-		if md > best_d + 0.001:
-			best_d = md
-			best = c
-	return best
-
-
+## Baufahrzeug ist am Ziel (ruft core auf)
 func _deploy(u: Entity) -> void:
 	var hx := u.hex
 	var slots := int(u.def["slots"])
@@ -1013,196 +772,12 @@ func _deploy(u: Entity) -> void:
 # ---------------------------------------------------------------- Kampf
 
 func _in_range(src: Entity, t: Entity) -> bool:
-	if t.air and not src.aa:
-		return false
-	var a := src.hex
-	var b := t.hex
-	var dq := grid.cq[a] - grid.cq[b]
-	var dr := grid.cr[a] - grid.cr[b]
-	var d := (absi(dq) + absi(dr) + absi(dq + dr)) / 2
-	# von oben nach unten ein Feld weiter
-	return d >= src.min_reach and (d <= src.reach or (d == src.reach + 1 and grid.height[a] > grid.height[b]))
+	return core.in_range(src, t)
 
 
 ## Fliegende Ziele trifft nur, wer Luftabwehr hat
 func _can_hit(src: Entity, t: Entity) -> bool:
 	return not t.air or src.aa
-
-
-func _current_target(src: Entity, dt: float) -> Entity:
-	src.scan_t -= dt
-	if src.target_id != 0:
-		var cur: Entity = ents.get(src.target_id)
-		if cur != null and not cur.dead:
-			var ok := src.held_from == src.hex and src.held_at == cur.hex and src.held_id == cur.id
-			if not ok and _in_range(src, cur):
-				ok = true
-				src.held_id = cur.id
-				src.held_from = src.hex
-				src.held_at = cur.hex
-			# KIs sehen alles
-			if ok and (players[src.owner_id].is_ai or is_visible_to(cur, src.owner_id)):
-				return cur
-		src.target_id = 0
-	if src.scan_t > 0.0:
-		return null
-	src.scan_t = 0.3
-	var found := _find_target(src)
-	if found != null:
-		src.target_id = found.id
-	return found
-
-
-## Nächster Gegner, bei gleichem Abstand der schwächste; Gebäude zählen wie 2 Felder weiter weg
-func _find_target(src: Entity) -> Entity:
-	var r := src.reach + 1
-	var team := teams[src.owner_id]
-	var others := ~(1 << team)
-	var here := src.hex
-	var any := 0
-	for k in grid.near_blocks(here, r):
-		any |= block_teams[k]
-	if any & others == 0:
-		return null
-	var best: Entity = null
-	var best_s := INF
-	for j in grid.near(here, r):
-		if hex_teams[j] & others == 0:
-			continue   # niemand oder nur eigene Leute
-		var d := grid.dist(here, j)
-		if d >= best_s:
-			break   # weiter draußen kann niemand mehr besser sein
-		for t: Entity in hex_units.get(j, []):
-			if t.dead or teams[t.owner_id] == team:
-				continue
-			if not _in_range(src, t) or not is_visible_to(t, src.owner_id):
-				continue
-			var s := d + t.hp / t.max_hp * 0.5
-			if s < best_s:
-				best_s = s
-				best = t
-		var b := building_at(j)
-		if b != null and not allied(b.owner_id, src.owner_id) and _in_range(src, b):
-			var s2 := d + 2.0
-			if s2 < best_s:
-				best_s = s2
-				best = b
-	return best
-
-
-func _fire(src: Entity, t: Entity) -> void:
-	var to := t.pos - src.pos
-	var aim := atan2(to.x, to.z)
-	src.aim = aim
-	if src.infantry or src.air:
-		src.facing = aim
-	if src.cooldown > 0.0:
-		return
-	src.cooldown = float(src.def["rof"])
-	var armor := "bld" if t.kind == "building" else String(t.def["armor"])
-	var dmg := float(src.def["dmg"]) * float(src.def["vs"].get(armor, 1.0))
-	if armor == "inf" and grid.terrain[t.hex] == Defs.T_FOREST:
-		dmg *= 0.7
-	var up := Vector3(0, 0.6 if src.kind == "building" else 0.2, 0)
-	events.append({"t": "shot", "a": src.pos + up, "b": t.pos + Vector3(0, 0.2, 0),
-		"w": src.def["weapon"], "h": t.hex, "h0": src.hex})
-	_damage(t, dmg, src)
-
-
-func _damage(t: Entity, dmg: float, src: Entity) -> void:
-	t.hp -= dmg
-	if t.kind == "building":
-		var last: float = _alarm_t.get(t.owner_id, -100.0)
-		if time - last > 10.0:
-			_alarm_t[t.owner_id] = time
-			message.emit(t.owner_id, "Unsere Basis wird angegriffen!")
-			announce.emit(t.owner_id, "base_attack", t.hex)
-	elif t.order.is_empty() and t.armed and not _in_range(t, src) and src.kind == "unit" \
-			and _can_hit(t, src) and grid.dist(t.hex, src.hex) >= t.min_reach:
-		t.order = {"type": "attack", "target": src.id}
-		t.repath_t = 0.0
-	if t.hp <= 0.0 and not t.dead:
-		var ks := "bld_kills" if t.kind == "building" else "kills"
-		if src != null and src.owner_id >= 0 and not allied(src.owner_id, t.owner_id):
-			players[src.owner_id].stats[ks] += 1
-		_kill(t)
-
-
-func _update_building(b: Entity, dt: float) -> void:
-	if not b.armed:
-		return
-	if b.cooldown > 0.0:
-		b.cooldown -= dt
-	var t := _current_target(b, dt)
-	if t != null:
-		_fire(b, t)
-
-
-# ---------------------------------------------------------------- Eroberung
-
-func _update_capture(dt: float) -> void:
-	for hx: int in hex_units:
-		var holder := grid.tile_owner[hx]
-		if holder >= 0 and grid.control[hx] >= 100.0 and hex_teams[hx] == 1 << teams[holder]:
-			continue   # voll im Besitz und niemand sonst da: nichts zu tun
-		if grid.building[hx] != 0 or not grid.terrain_ok(hx):
-			continue
-		var power := {}
-		for u: Entity in hex_units[hx]:
-			if u.dead or u.hex != hx:
-				continue
-			power[u.owner_id] = power.get(u.owner_id, 0.0) + u.power * u.hp / u.max_hp
-		# Verbündete addieren ihre Kraft; das Feld geht an den Stärksten im führenden Team
-		var tpow := {}
-		for pid in power.keys():
-			var tm: int = players[pid].team
-			tpow[tm] = tpow.get(tm, 0.0) + power[pid]
-		var top_team := -1
-		var top_v := 0.0
-		var second_v := 0.0
-		for tm in tpow.keys():
-			var v: float = tpow[tm]
-			if v > top_v:
-				second_v = top_v
-				top_v = v
-				top_team = tm
-			elif v > second_v:
-				second_v = v
-		if top_team < 0 or top_v - second_v <= 0.001:
-			continue
-		var top := -1
-		var best_p := 0.0
-		for pid in power.keys():
-			if players[pid].team == top_team and power[pid] > best_p:
-				best_p = power[pid]
-				top = pid
-		var rate := minf(Defs.CAPTURE_MAX, Defs.CAPTURE_BASE + Defs.CAPTURE_PER_POWER * (top_v - second_v)) * dt
-		var own := grid.tile_owner[hx]
-		if own >= 0 and players[own].team == top_team:
-			grid.control[hx] = minf(100.0, grid.control[hx] + rate)
-		elif own >= 0:
-			grid.control[hx] -= rate
-			if grid.control[hx] <= 0.0:
-				grid.tile_owner[hx] = -1
-				grid.control[hx] = 0.0
-				grid.capturer[hx] = -1
-				players[own].stats["tiles_lost"] += 1
-				announce.emit(own, "resource_lost" if grid.resource[hx] == 1 else "tile_lost", hx)
-		else:
-			var cap := grid.capturer[hx]
-			if cap >= 0 and players[cap].team == top_team:
-				grid.control[hx] += rate
-				if grid.control[hx] >= 100.0:
-					grid.tile_owner[hx] = top
-					grid.control[hx] = 100.0
-					grid.capturer[hx] = -1
-					players[top].stats["captured"] += 1
-					announce.emit(top, "resource_captured" if grid.resource[hx] == 1 else "tile_captured", hx)
-			else:
-				grid.control[hx] -= rate
-				if grid.control[hx] <= 0.0:
-					grid.control[hx] = 0.0
-					grid.capturer[hx] = top
 
 
 # ---------------------------------------------------------------- Statistik, Sicht, Sieg

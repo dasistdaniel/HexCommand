@@ -57,7 +57,7 @@ tools/release.sh
 
 Das Skript schreibt die Versionskennung (`v<Datum>-<Commit>`) nach `build.txt`, exportiert Windows, macOS und Linux nach `build/`, lädt die drei Zips als [GitHub-Release](https://github.com/dasistdaniel/HexCommand/releases/latest) hoch und baut den Server auf mediaqualle neu. `NO_RELEASE=1` bzw. `NO_DEPLOY=1` lassen Upload bzw. Server-Update weg.
 
-**C++-Teile:** Was bei vielen Einheiten am meisten rechnet, steckt als Godot-Erweiterung in `native/` (bisher: Bewegung und Zeichnen der Einheiten, `native/src/unit_renderer.h`). Nach dem Klonen und nach Änderungen dort einmal bauen, sonst startet kein Spiel (braucht `scons` und einen C++-Compiler, lädt beim ersten Mal `godot-cpp`):
+**C++-Teile:** Was bei vielen Einheiten am meisten rechnet, steckt als Godot-Erweiterung in `native/` (`sim_core.h`: Einheiten bewegen, Ziele suchen, schießen, Felder erobern; `entity.h`: Daten einer Einheit oder eines Gebäudes; `unit_renderer.h`: Zeichnen der Einheiten). Nach dem Klonen und nach Änderungen dort einmal bauen, sonst startet kein Spiel (braucht `scons` und einen C++-Compiler, lädt beim ersten Mal `godot-cpp`):
 
 ```bash
 native/build.sh

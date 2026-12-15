@@ -15,7 +15,7 @@ var selected: Dictionary = {}
 var nodes: Dictionary = {}      # Gebäude: ID -> Node3D
 ## Einheiten: bewegt und zeichnet der C++-Teil (native/src/unit_renderer.h) in Gruppen, je Typ und
 ## Spieler eine
-var units: RefCounted
+var units := UnitRenderer.new()
 
 var terrain_mm: MultiMesh
 var fill_mm: MultiMesh
@@ -95,7 +95,6 @@ func setup(g: GameState, pid: int) -> void:
 	forest.resize(grid.n)
 	for i in grid.n:
 		forest[i] = 1 if grid.terrain[i] == Defs.T_FOREST else 0
-	units = ClassDB.instantiate("UnitRenderer")
 	units.setup(forest, UNIT_SCALE, rings[0].get_rid(), rings[1].get_rid())
 	ghost = MeshInstance3D.new()
 	ghost.mesh = prism_mesh(0.9)

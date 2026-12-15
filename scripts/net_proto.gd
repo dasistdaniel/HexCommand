@@ -200,4 +200,5 @@ static func apply_snapshot(g: GameState, pid: int, d: Dictionary) -> void:
 	for e in g.ents.values():
 		if e.kind == "building":
 			g.grid.building[e.hex] = e.id
+	g._rebuild_hex_units()
 	g._update_counts()
