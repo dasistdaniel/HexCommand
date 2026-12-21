@@ -87,6 +87,7 @@ Im Hauptmenü unter **Benchmark**: KIs kämpfen auf einer festen Karte gegeneina
 
 - Eine Stufe hält eine Bildrate, wenn höchstens ein Bild pro Sekunde länger braucht als erlaubt; der Durchschnitt allein würde kurze Hänger verstecken. Eine verfehlte Stufe wird einmal wiederholt.
 - Gemessen wird mit den eigenen Grafikeinstellungen, VSync und Bildraten-Grenze sind währenddessen aus. Die Kamera ist so weit herausgezoomt wie im Spiel möglich.
+- Während der Messung zeigt ein Diagramm oben links laufend Bildrate und Einheitenzahl; gestrichelt sind 60 und 30 FPS.
 - Nach der Messung läuft das Gefecht ohne weitere Verstärkung weiter; das Ergebnis lässt sich mit Esc aus- und wieder einblenden.
 - Die Spiellogik rechnet in einem eigenen Thread. Kommt sie nicht mehr mit (unter 95 % Spieltempo, also Zeitlupe), gilt die Stufe auch bei guter Bildrate als nicht geschafft.
 - Nicht enthalten: Sichtberechnung, Oberfläche und Ton eines menschlichen Spielers. Im echten Spiel liegt die Grenze deshalb etwas niedriger.

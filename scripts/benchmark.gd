@@ -60,6 +60,8 @@ var _last_parts := [0.0, 0.0, 0.0]
 var _first_try: Dictionary = {} # Messung, die gerade wiederholt wird
 var _live_t := 0.0
 var _live_n := 0
+var _run_t := 0.0               # Zeit seit dem Start, für das Live-Diagramm
+var _live_chart: LiveChart
 var _root: Control
 var _live: Label
 var _info: Label
@@ -295,12 +297,11 @@ static func limit(list: Array, fps: float) -> int:
 	return best
 
 
+## Alles außer Gebäuden. Läuft bei der Messung in jedem Bild, darf also nicht alle Einheiten durchgehen:
+## das kostete bei 3000 Einheiten 1,6 ms je Bild und verfälschte das Ergebnis.
 func unit_count() -> int:
-	var n := 0
-	for e in game.ents.values():
-		if e.kind == "unit":
-			n += 1
-	return n
+	var bld := game.grid.building
+	return game.ents.size() - (bld.size() - bld.count(0))
 
 
 ## Läuft im Thread der Simulation, vor jedem Schritt (SimRunner.before_step): nur sim anfassen.
@@ -361,6 +362,9 @@ func _build_overlay() -> void:
 	vb.add_child(_live)
 	_info = UiStyle.label("", 14, UiStyle.DIM)
 	vb.add_child(_info)
+	_live_chart = LiveChart.new()
+	_live_chart.custom_minimum_size = Vector2(364, 236)
+	vb.add_child(_live_chart)
 	var b := _button("Abbrechen (Esc)")
 	b.pressed.connect(cancel)
 	vb.add_child(b)
@@ -379,11 +383,15 @@ func _update_live(frame: float) -> void:
 	_live_n += 1
 	if _live_t < 0.5:
 		return
-	_live.text = "%d Einheiten · %d FPS" % [unit_count(), roundi(_live_n / _live_t)]
+	var units := unit_count()
+	var fps := _live_n / _live_t
+	_live.text = "%d Einheiten · %d FPS" % [units, roundi(fps)]
+	_run_t += _live_t
 	_live_t = 0.0
 	_live_n = 0
 	if done:
 		return
+	_live_chart.add(_run_t, fps, units)
 	var what: String = {"fill": "Verstärkung rückt an", "warm": "gleich wird gemessen", "measure": "Messung läuft"}[_phase]
 	var txt := "Stufe %d: %s%s" % [_target, what, "" if _first_try.is_empty() else " (Wiederholung)"]
 	if not stages.is_empty():
@@ -546,6 +554,70 @@ func _build_after() -> void:
 func show_result(on: bool) -> void:
 	_result.visible = on
 	_after.visible = not on
+
+
+## Verlauf während der Messung: oben Bildrate, unten Einheiten, gemeinsame Zeitachse.
+## Wird nur bei neuen Werten (zweimal je Sekunde) neu gezeichnet, damit es die Messung nicht stört.
+class LiveChart extends Control:
+	const PAD_L := 40.0
+	const PAD_R := 8.0
+	const HEAD := 20.0
+	const FOOT := 18.0
+	const LINE_COL := Color(0.45, 0.65, 0.95)
+	var _fps := PackedVector2Array()     # (Sekunde, Wert)
+	var _units := PackedVector2Array()
+	var _fps_max := 60.0
+	var _units_max := 50.0
+
+	func add(t: float, fps: float, units: int) -> void:
+		_fps.append(Vector2(t, fps))
+		_units.append(Vector2(t, units))
+		_fps_max = maxf(_fps_max, fps)
+		_units_max = maxf(_units_max, units)
+		queue_redraw()
+
+	func _draw() -> void:
+		var ph := (size.y - FOOT) / 2.0
+		_panel(0.0, ph, "Bilder pro Sekunde", _fps, _nice(_fps_max), true)
+		_panel(ph, ph, "Einheiten", _units, _nice(_units_max), false)
+		if _fps.is_empty():
+			return
+		var font := get_theme_default_font()
+		var secs := int(_fps[-1].x)
+		draw_string(font, Vector2(PAD_L, size.y - 3), "0:00", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UiStyle.DIM)
+		draw_string(font, Vector2(size.x - PAD_R - 60, size.y - 3), "%d:%02d" % [secs / 60, secs % 60], HORIZONTAL_ALIGNMENT_RIGHT, 60, 12, UiStyle.DIM)
+
+	func _panel(y0: float, h: float, title: String, pts: PackedVector2Array, top: float, limits: bool) -> void:
+		var font := get_theme_default_font()
+		var x1 := size.x - PAD_R
+		var base := y0 + h - 4.0
+		var ph := h - HEAD - 4.0
+		draw_string(font, Vector2(PAD_L, y0 + 13), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UiStyle.DIM)
+		var last_y := INF   # Beschriftungen auslassen, die sich überdecken würden
+		for v: float in ([0.0, PLAYABLE, GOOD, top] if limits else [0.0, top / 2.0, top]):
+			var y := base - ph * v / top
+			if limits and (v == GOOD or v == PLAYABLE):
+				draw_dashed_line(Vector2(PAD_L, y), Vector2(x1, y), UiStyle.GREEN if v == GOOD else UiStyle.GOLD, 1.0, 5.0)
+			else:
+				draw_line(Vector2(PAD_L, y), Vector2(x1, y), Color(1, 1, 1, 0.1))
+			if last_y - y >= 11.0:
+				draw_string(font, Vector2(0, y + 4), str(int(v)), HORIZONTAL_ALIGNMENT_RIGHT, PAD_L - 6, 12, UiStyle.DIM)
+				last_y = y
+		if pts.size() < 2:
+			return
+		var line := PackedVector2Array()
+		for p in pts:
+			line.append(Vector2(PAD_L + (x1 - PAD_L) * p.x / pts[-1].x, base - ph * p.y / top))
+		draw_polyline(line, LINE_COL, 2.0)
+		draw_circle(line[-1], 4.0, LINE_COL)
+
+	## Nächster runder Wert für das obere Ende der Achse
+	static func _nice(v: float) -> float:
+		var step := pow(10.0, floorf(log(v) / log(10.0)))
+		for m in [1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0]:
+			if step * m >= v - 0.001:
+				return step * m
+		return step * 10.0
 
 
 ## Bildrate über der Einheitenzahl: Durchschnitt und langsamste Bilder
