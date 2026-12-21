@@ -2,6 +2,21 @@
 
 Echtzeit-Strategie auf einem Hexfeld-Raster: Einheiten bauen, Felder erobern, einen eingestellten Anteil der Karte halten. Gegen die KI, im LAN oder übers Internet, mit bis zu 6 Spielern und tausenden Einheiten.
 
+[![Trailer ansehen](docs/media/trailer.jpg)](docs/media/trailer.mp4)
+
+<table>
+<tr>
+<td><img src="docs/media/basis.jpg" alt="Basisbau"></td>
+<td><img src="docs/media/gefecht.jpg" alt="Gefecht"></td>
+<td><img src="docs/media/luft.jpg" alt="Hubschrauber und Luftabwehr"></td>
+</tr>
+<tr>
+<td><img src="docs/media/zuschauen.jpg" alt="KI gegen KI zuschauen"></td>
+<td><img src="docs/media/masse.jpg" alt="Massenschlacht"></td>
+<td><img src="docs/media/karte.jpg" alt="Ganze Karte mit über 7000 Einheiten"></td>
+</tr>
+</table>
+
 ## Herunterladen
 
 Das neueste Release gibt es hier: **https://github.com/dasistdaniel/HexCommand/releases/latest**
