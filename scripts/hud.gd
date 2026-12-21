@@ -1016,8 +1016,9 @@ func _watch_over(winner_team: int) -> void:
 
 ## Tabelle: eine Zeile pro Spieler
 func _stats_table() -> GridContainer:
-	var heads := ["Spieler", "Karte", "Felder erobert", "Felder verloren", "Einheiten gebaut",
-		"Einheiten verloren", "Abschüsse", "Gebäude gebaut", "Gebäude verloren", "Gebäude zerstört", "Einnahmen"]
+	# zweizeilig, sonst ist die Tabelle breiter als ein 1280er Fenster
+	var heads := ["Spieler", "Karte", "Felder\nerobert", "Felder\nverloren", "Einheiten\ngebaut",
+		"Einheiten\nverloren", "Abschüsse", "Gebäude\ngebaut", "Gebäude\nverloren", "Gebäude\nzerstört", "Einnahmen"]
 	var g := GridContainer.new()
 	g.columns = heads.size()
 	g.add_theme_constant_override("h_separation", 18)
@@ -1026,7 +1027,9 @@ func _stats_table() -> GridContainer:
 		var l := Label.new()
 		l.text = h
 		l.modulate = Color(0.7, 0.75, 0.8)
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if h == "Spieler" else HORIZONTAL_ALIGNMENT_CENTER
+		l.size_flags_vertical = Control.SIZE_SHRINK_END
+		l.add_theme_constant_override("line_spacing", -2)
 		g.add_child(l)
 	for p in game.players:
 		var s: Dictionary = p.stats
@@ -1053,11 +1056,11 @@ func _end_screen(title: String, col: Color, text: String, btn: String, with_stat
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.add_child(center)
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 16)
+	vb.add_theme_constant_override("separation", 10 if with_stats else 16)
 	center.add_child(vb)
 	var l := Label.new()
 	l.text = title
-	l.add_theme_font_size_override("font_size", 64)
+	l.add_theme_font_size_override("font_size", 48 if with_stats else 64)   # mit Statistik wird es sonst zu hoch
 	l.add_theme_color_override("font_color", col)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vb.add_child(l)
