@@ -13,7 +13,7 @@ Echtzeit-Strategie auf einem Hexfeld-Raster: Einheiten bauen, Felder erobern, ei
 <tr>
 <td><img src="docs/media/zuschauen.jpg" alt="KI gegen KI zuschauen"></td>
 <td><img src="docs/media/masse.jpg" alt="Massenschlacht"></td>
-<td><img src="docs/media/karte.jpg" alt="Ganze Karte mit über 7000 Einheiten"></td>
+<td><img src="docs/media/menue.jpg" alt="Hauptmenü"></td>
 </tr>
 </table>
 
