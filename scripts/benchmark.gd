@@ -1,6 +1,7 @@
 class_name Benchmark
 extends CanvasLayer
-## Leistungstest: sechs KIs kämpfen auf einer festen großen Sechseck-Karte, die Zahl der Einheiten steigt in Stufen.
+## Leistungstest: KIs kämpfen gegeneinander, die Zahl der Einheiten steigt in Stufen. Karte, Zahl der KIs
+## und Kamera sind wählbar (Einstellungen "bench/..."), Standard: sechs KIs auf der großen Sechseck-Karte.
 ## Gemessen wird, bis wie viele Einheiten das Spiel 60 bzw. 30 Bilder pro Sekunde hält.
 ## Danach läuft das Gefecht ohne weitere Verstärkung hinter dem (ausblendbaren) Ergebnis weiter.
 ##
@@ -12,8 +13,8 @@ extends CanvasLayer
 signal closed
 signal restart
 
-const PLAYERS := 6
-const MAP_SIZE := 2             # Groß, siehe NetProto.SIZES
+const PLAYER_COUNTS := [2, 4, 6]
+const OPTIONS := ["size", "shape", "players", "cam"]
 const MAP_SEED := 4711
 const START_UNITS := 50
 const MAX_UNITS := 20000
@@ -33,6 +34,11 @@ var game: GameState             # Spiegel für die Anzeige
 var sim: GameState              # das gerechnete Spiel, gehört dem Thread von game.runner
 var view: WorldView
 var rig: CameraRig
+var size := 2                   # siehe NetProto.SIZES
+var shape := 1                  # siehe NetProto.SHAPE_NAMES
+var players_n := 6
+var _opts: Array = []
+var whole_map := false          # Kamera zeigt die ganze Karte
 var stages: Array = []          # {"units", "avg", "low", "speed": Spieltempo, "slow": mittlere Zeiten der langsamsten Bilder in ms}
 var done := false
 var aborted := false
@@ -61,7 +67,34 @@ var _result: Control            # Ergebnisfenster, ausblendbar
 var _after: Control             # kleine Leiste, solange das Ergebnis ausgeblendet ist
 
 
+## Gewählte Einstellungen [size, shape, players, cam]; mehr als 4 KIs gehen nur auf dem Sechseck
+static func options() -> Array:
+	var o: Array = OPTIONS.map(func(k): return int(GameSettings.get_v("bench/" + k)))
+	o[0] = clampi(o[0], 0, NetProto.SIZES.size() - 1)
+	o[2] = clampi(o[2], 0, PLAYER_COUNTS.size() - 1)
+	if PLAYER_COUNTS[o[2]] > NetProto.RECT_PLAYERS:
+		o[1] = 1
+	return o
+
+
+## Hier steht das letzte Ergebnis dieser Auswahl
+static func result_key(o: Array) -> String:
+	return "bench/result_%d_%d_%d_%d" % o
+
+
+static func last_result(o: Array) -> String:
+	var r := String(GameSettings.get_or(result_key(o), ""))
+	if r == "" and o == OPTIONS.map(func(k): return GameSettings.DEFAULTS["bench/" + k]):
+		r = String(GameSettings.get_or("bench/last", ""))   # von früher, als es nur diese Auswahl gab
+	return r
+
+
 func _ready() -> void:
+	_opts = options()
+	size = _opts[0]
+	shape = _opts[1]
+	players_n = PLAYER_COUNTS[_opts[2]]
+	whole_map = _opts[3] == 1
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
@@ -86,11 +119,11 @@ func _notification(what: int) -> void:
 
 func _build_world() -> void:
 	var players: Array = []
-	for k in PLAYERS:
+	for k in players_n:
 		players.append({"name": "KI %d" % (k + 1), "color": Defs.COLORS[k],
 			"faction": k % Defs.FACTIONS.size(), "ai": true, "difficulty": 1})
 	# Siegziel unerreichbar: das Gefecht soll bis zum Ende der Messung laufen
-	var cfg := NetProto.map_cfg(MAP_SIZE, 1, PLAYERS)
+	var cfg := NetProto.map_cfg(size, shape, players_n)
 	cfg.merge({"seed": MAP_SEED, "win": 1000.0, "players": players})
 	game = SimRunner.launch(cfg)
 	add_child(game)
@@ -112,9 +145,10 @@ func _build_world() -> void:
 	rig.spin = 0.0
 	add_child(rig)
 	rig.grid = game.grid
-	rig.dist = 60.0             # so weit weg, wie man im Spiel herauszoomen kann
-	rig.pitch = -1.0
-	rig.focus(game.grid.map_center())
+	rig.dist = rig.max_dist() if whole_map else 60.0
+	rig.pitch = -1.12 if whole_map else -1.0
+	# von weit weg etwas tiefer zielen, sonst ragt die Karte unten aus dem Bild
+	rig.focus(game.grid.map_center() + Vector3(0, 0, rig.dist * 0.06 if whole_map else 0.0))
 
 
 ## Karte von Anfang an aufteilen (jedes Feld an die nächste Basis): so treffen die Fronten
@@ -275,9 +309,9 @@ func _reinforce() -> void:
 	if done:
 		return
 	var have := PackedInt32Array()
-	have.resize(PLAYERS)
+	have.resize(players_n)
 	var total := 0
-	for p in PLAYERS:
+	for p in players_n:
 		have[p] = sim.core.count_units(p, "")
 		total += have[p]
 	for b: Entity in sim.core.buildings(-1, "bauhof"):
@@ -287,14 +321,14 @@ func _reinforce() -> void:
 		return
 	if _own.is_empty() or sim.time - _own_t > 2.0:
 		_own_t = sim.time
-		_own = range(PLAYERS).map(func(_p): return [])
+		_own = range(players_n).map(func(_p): return [])
 		for i in sim.grid.n:
 			var o := sim.grid.tile_owner[i]
 			if o >= 0 and sim.grid.walkable(i):
 				_own[o].append(i)
 	for k in mini(missing, maxi(SPAWN_PER_STEP, _target / 120)):
 		var pid := 0
-		for p in range(1, PLAYERS):
+		for p in range(1, players_n):
 			if have[p] < have[pid]:
 				pid = p
 		have[pid] += 1
@@ -385,7 +419,7 @@ func _finish() -> void:
 	done = true
 	GameSettings.apply_video()   # ab jetzt wieder VSync und Bildraten-Grenze wie eingestellt
 	if not aborted:
-		GameSettings.set_v("bench/last", "%s · %s\n%s" % [
+		GameSettings.set_v(result_key(_opts), "%s · %s\n%s" % [
 			Time.get_datetime_string_from_system(false, true).substr(0, 16), summary(), settings_text()])
 	print("Benchmark-Ergebnis: ", summary(), " | ", settings_text())
 	_root.queue_free()
@@ -408,10 +442,11 @@ func summary() -> String:
 	return "60 FPS: %s Einheiten, 30 FPS: %s Einheiten" % [limit_text(GOOD), limit_text(PLAYABLE)]
 
 
-static func settings_text() -> String:
+func settings_text() -> String:
 	var sz := DisplayServer.window_get_size()
 	var aa: String = ["aus", "2×", "4×"][clampi(int(GameSettings.get_v("video/msaa")), 0, 2)]
-	return "%d KIs auf großer Sechseck-Karte, %d×%d, 3D-Auflösung %d %%, Schatten %s, Kantenglättung %s\n%s, %s" % [PLAYERS, sz.x, sz.y,
+	return "%d KIs, Karte %s (%s)%s, %d×%d, 3D-Auflösung %d %%, Schatten %s, Kantenglättung %s\n%s, %s" % [
+		players_n, NetProto.SIZE_NAMES[size], NetProto.SHAPE_NAMES[shape], ", ganze Karte im Bild" if whole_map else "", sz.x, sz.y,
 		int(GameSettings.get_v("video/scale")), "an" if GameSettings.get_v("video/shadows") else "aus", aa,
 		RenderingServer.get_video_adapter_name(), OS.get_processor_name()]
 

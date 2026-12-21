@@ -10,8 +10,8 @@ using namespace godot;
 // Was zu einem Objekt folgt
 enum { F_NEW = 1, F_POS = 2, F_ROT = 4, F_HP = 8, F_MARK = 16 };
 
-static const double POS_OFF = 4.0;    // Orte von -4 bis 124
-static const double POS_STEP = 512.0; // auf 2 mm genau
+static const double POS_OFF = 4.0;    // Orte von -4 bis 251
+static const double POS_STEP = 256.0; // auf 4 mm genau
 static const double Y_STEP = 100.0;
 static const double HP_STEP = 16.0;   // bis 4095
 static const double TURN = 6.283185307179586;

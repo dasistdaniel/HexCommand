@@ -11,7 +11,7 @@ extends RefCounted
 const PORT := 7777
 const DISCOVERY_PORT := 7779
 const DEFAULT_SERVER := "hexcommand.ids-gaming.de:2612"   # vorbelegte Adresse im Mehrspieler-Menü
-const VERSION := 6
+const VERSION := 7
 const DOWNLOAD_URL := "https://github.com/dasistdaniel/HexCommand/releases/latest"
 const MAX_PLAYERS := 6
 const MAX_ROOMS := 8         # Räume (gleichzeitige Spiele) pro Server
@@ -21,9 +21,10 @@ const SNAP_INTERVAL := 0.1     # Einheiten 10× pro Sekunde
 const MAX_OPEN_SNAPS := 6      # so viele dürfen unterwegs sein, dann wartet der Server auf den Spieler
 const MAX_SNAP := 4000000      # größer darf ein ausgepackter Stand nicht sein
 const GRID_INTERVAL := 0.3     # Feldbesitz und Sicht etwa 3× pro Sekunde
-const SIZES := [Vector2i(32, 24), Vector2i(44, 32), Vector2i(60, 44)]
-const HEX_RADII := [16, 21, 29]   # Sechseck-Karten mit etwa gleich vielen Feldern wie SIZES
-const SIZE_NAMES := ["Klein", "Mittel", "Groß"]
+# größer geht nur, solange die Orte in native/src/net_snap.cpp (POS_STEP) und Feldnummern in 16 Bit passen
+const SIZES := [Vector2i(32, 24), Vector2i(44, 32), Vector2i(60, 44), Vector2i(86, 64), Vector2i(122, 90)]
+const HEX_RADII := [16, 21, 29, 42, 60]   # Sechseck-Karten mit etwa gleich vielen Feldern wie SIZES
+const SIZE_NAMES := ["Klein", "Mittel", "Groß", "Riesig", "Gigantisch"]
 const SHAPE_NAMES := ["Rechteck", "Sechseck"]
 const RECT_PLAYERS := 4           # mehr Spieler passen nur auf Sechseck-Karten
 const WINS := [40.0, 50.0, 60.0, 70.0, 80.0]

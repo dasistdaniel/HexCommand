@@ -5,11 +5,15 @@ extends SceneTree
 ##   godot --headless --path . --script res://tools/snap_test.gd
 
 var bad := 0
+var map_size := 1
 
 
 func _initialize() -> void:
-	_follow()
-	_damaged()
+	for s in [1, NetProto.SIZES.size() - 1]:
+		map_size = s
+		print("Karte ", NetProto.SIZE_NAMES[s])
+		_follow()
+		_damaged()
 	print("ERGEBNIS: ", "OK" if bad == 0 else "%d FEHLER" % bad)
 	quit(0 if bad == 0 else 1)
 
@@ -24,7 +28,7 @@ func _cfg() -> Dictionary:
 	var pl: Array = []
 	for k in 6:
 		pl.append({"name": "S%d" % k, "color": Defs.COLORS[k], "faction": 0, "ai": k > 2, "difficulty": 1, "team": k / 2})
-	var c := NetProto.map_cfg(1, 1, 6)
+	var c := NetProto.map_cfg(map_size, 1, 6)
 	c.merge({"seed": 77, "win": 1000.0, "players": pl})
 	return c
 

@@ -13,6 +13,8 @@ const DEFAULTS := {
 	"single/fac": 0, "single/color": 0, "single/size": 1, "single/win": 2,
 	# mode: 0 = selbst spielen, 1 = KI gegen KI · shape: siehe NetProto.SHAPE_NAMES
 	# slots: ein Eintrag je Spieler, siehe MainMenu._load_slots
+	# Benchmark: players siehe Benchmark.PLAYER_COUNTS · cam: 0 = normal, 1 = ganze Karte
+	"bench/size": 2, "bench/shape": 1, "bench/players": 2, "bench/cam": 0,
 	"single/mode": 0, "single/shape": 0, "single/slots": [],
 	"single/ai_n": 0, "single/diff": 1, "single/ai_fac": 0,   # alte Auswahl, nur noch zum Übernehmen
 }

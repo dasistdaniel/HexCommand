@@ -25,6 +25,11 @@ func _ready() -> void:
 	cam.current = true
 
 
+## So weit lässt sich herauszoomen: bis die ganze Karte im Bild ist, mindestens aber 60
+func max_dist() -> float:
+	return 60.0 if grid == null else maxf(60.0, grid.h * Defs.ROW_H * 1.1)
+
+
 func focus(p: Vector3) -> void:
 	target = Vector3(p.x, 0.0, p.z)
 
@@ -84,9 +89,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			dist = clampf(dist * 0.9, 5.0, 60.0)
+			dist = clampf(dist * 0.9, 5.0, max_dist())
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			dist = clampf(dist * 1.1, 5.0, 60.0)
+			dist = clampf(dist * 1.1, 5.0, max_dist())
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_rot_drag = mb.pressed
 			_rotate_mode = mb.shift_pressed

@@ -10,7 +10,7 @@ func _init() -> void:
 	for size in NetProto.SIZES.size():
 		var land := 0.0
 		var res := 0.0
-		var runs := 60
+		var runs := 60 if size < 3 else 12
 		for sd in runs:
 			var m := NetProto.map_cfg(size, 1, 2)
 			var g := HexGrid.new(m["w"], m["h"])
@@ -43,6 +43,16 @@ func _init() -> void:
 			land += 100.0 * ok / inside
 			res += rs
 		print("Größe %d: im Schnitt %.0f %% begehbar, %.1f Rohstofffelder" % [size, land / runs, res / runs])
+	for size in NetProto.SIZES.size():
+		for sd in 12:
+			var m := NetProto.map_cfg(size, 0, 2)
+			var g := HexGrid.new(m["w"], m["h"])
+			var starts := MapGen.generate(g, sd * 7919, 2 + sd % 3)
+			g.setup_astar()
+			for s in starts:
+				_check(s == starts[0] or not g.find_path(starts[0], s).is_empty(), "Rechteck %d: kein Weg zwischen den Startplätzen" % size)
+			# Orte müssen in die Spielstände fürs Netz passen, siehe POS_STEP in native/src/net_snap.cpp
+			_check(g.w * Defs.HEX_W < 250.0 and g.h * Defs.ROW_H < 250.0 and g.n < 65536, "Rechteck %d zu groß fürs Netz" % size)
 	for count in range(2, 7):
 		var m := NetProto.map_cfg(1, 0, count)
 		_check(m["hex"] == (count > 4), "falsche Kartenform für %d Spieler" % count)

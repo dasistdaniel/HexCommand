@@ -10,9 +10,11 @@ const LINE := Color(0.2, 0.25, 0.3)
 const DIM := Color(0.6, 0.66, 0.72)
 const NAV := [["single", "Einzelspieler"], ["multi", "Mehrspieler"], ["settings", "Einstellungen"],
 	["controls", "Steuerung"], ["bench", "Benchmark"], ["quit", "Beenden"]]
-const SIZE_INFO := ["kurze Partie", "mittlere Partie", "lange Partie"]
+const SIZE_INFO := ["kurze Partie", "mittlere Partie", "lange Partie", "sehr lange Partie", "riesige Partie"]
 
 var settings: SettingsPanel
+var _bench_shape: Array = []
+var _bench_last: Label
 var main: Node
 var hud: Hud
 var audio: AudioManager
@@ -502,16 +504,23 @@ func _build_bench() -> Control:
 	vb.add_theme_constant_override("separation", 18)
 	_heading(vb, "Benchmark")
 	var text := Label.new()
-	text.text = "Sechs KIs kämpfen auf der großen Sechseck-Karte gegeneinander, dazu rückt in Stufen immer mehr Verstärkung an. Gemessen wird, bis wie viele Einheiten das Spiel auf diesem Rechner flüssig bleibt (60 FPS) und bis wie viele es noch spielbar ist (30 FPS).\n\nGemessen wird mit deinen Grafikeinstellungen, nur VSync und Bildraten-Grenze sind währenddessen aus. Das dauert je nach Rechner etwa ein bis drei Minuten. Am besten andere Programme schließen und das Fenster im Vordergrund lassen."
+	text.text = "KIs kämpfen gegeneinander, dazu rückt in Stufen immer mehr Verstärkung an. Gemessen wird, bis wie viele Einheiten das Spiel auf diesem Rechner flüssig bleibt (60 FPS) und bis wie viele es noch spielbar ist (30 FPS).\n\nGemessen wird mit deinen Grafikeinstellungen, nur VSync und Bildraten-Grenze sind währenddessen aus. Das dauert je nach Rechner und Karte ein paar Minuten. Am besten andere Programme schließen und das Fenster im Vordergrund lassen."
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(text)
-	var last := String(GameSettings.get_or("bench/last", ""))
-	if last != "":
-		_section(vb, "Letztes Ergebnis")
-		var l := Label.new()
-		l.text = last
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		vb.add_child(l)
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 16)
+	g.add_theme_constant_override("v_separation", 10)
+	vb.add_child(g)
+	_choice(g, "Kartengröße", "bench/size", NetProto.SIZE_NAMES, _refresh_bench)
+	_bench_shape = _choice(g, "Kartenform", "bench/shape", NetProto.SHAPE_NAMES, _refresh_bench)
+	_choice(g, "Zahl der KIs", "bench/players", Benchmark.PLAYER_COUNTS.map(func(n): return str(n)), _refresh_bench)
+	_choice(g, "Kamera", "bench/cam", ["Normal", "Ganze Karte"], _refresh_bench)
+	_section(vb, "Letztes Ergebnis mit dieser Auswahl")
+	_bench_last = Label.new()
+	_bench_last.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_bench_last)
+	_refresh_bench()
 	var grow := Control.new()
 	grow.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vb.add_child(grow)
@@ -520,6 +529,17 @@ func _build_bench() -> Control:
 	start.pressed.connect(func(): main.start_benchmark())
 	vb.add_child(start)
 	return vb
+
+
+func _refresh_bench() -> void:
+	var o := Benchmark.options()
+	var must_hex: bool = Benchmark.PLAYER_COUNTS[o[2]] > NetProto.RECT_PLAYERS
+	_bench_shape[0].disabled = must_hex
+	_bench_shape[0].tooltip_text = "Mit 6 KIs nur als Sechseck" if must_hex else ""
+	for k in 2:
+		_bench_shape[k].set_pressed_no_signal(k == o[1])
+	var last := Benchmark.last_result(o)
+	_bench_last.text = last if last != "" else "Noch nicht gemessen. Ergebnisse lassen sich nur bei gleicher Auswahl und gleichen Grafikeinstellungen vergleichen."
 
 
 func _build_settings() -> Control:
