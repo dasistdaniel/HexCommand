@@ -681,6 +681,16 @@ func _make_unit(root: Node3D, type: String, col: Color, fac: int) -> void:
 			_add(root, _cyl(0.02, 0.05, 0.05, 8), camo, Vector3(0, 0.235, 0))
 			_add(root, _box(0.016, 0.016, 0.3), metal, Vector3(0.04, 0.16, 0.12))
 			_add(root, _cyl(0.014, 0.014, 0.07, 6), metal, Vector3(0.04, 0.18, 0.06), Vector3(PI / 2, 0, 0))
+		"pionier":
+			# gelber Helm, Rucksack und Schaufel statt Gewehr
+			var helmet := _mat(Color(1.0, 0.8, 0.15))
+			_add(root, _box(0.07, 0.07, 0.05), dark, Vector3(0, 0.035, 0))
+			_add(root, _box(0.1, 0.13, 0.07), body, Vector3(0, 0.135, 0))
+			_add(root, _box(0.08, 0.11, 0.05), metal, Vector3(0, 0.145, -0.06))
+			_add(root, _sphere(0.035), skin, Vector3(0, 0.235, 0))
+			_add(root, _sphere(0.046, 0.046, true), helmet, Vector3(0, 0.248, 0))
+			_add(root, _box(0.015, 0.26, 0.015), metal, Vector3(0.075, 0.17, 0.03))
+			_add(root, _box(0.05, 0.06, 0.012), metal, Vector3(0.075, 0.31, 0.03))
 		"schuetze", "raketen":
 			_add(root, _box(0.07, 0.07, 0.05), dark, Vector3(0, 0.035, 0))
 			if fac == 0:
@@ -856,6 +866,25 @@ func _make_building(root: Node3D, type: String, col: Color, fac: int) -> void:
 				_add(root, _sphere(0.17, 0.2, true), light, Vector3(-0.52, 0.55, -0.4))
 			_add(root, _cyl(0.012, 0.012, 0.3, 6), metal, Vector3(-0.52, 0.85, -0.4))
 			_add(root, _box(0.34, 0.14, 0.22), dark, Vector3(-0.2, 0.12, -0.52))   # Hangar
+		"foerderturm":
+			# Fördergerüst mit Seilrad, Maschinenhaus und kleinem MG auf dem Dach
+			for x in [-0.2, 0.2]:
+				for z in [-0.2, 0.2]:
+					_add(root, _cyl(0.025, 0.035, 0.86, 6), metal, Vector3(x * 0.7 - 0.12, 0.48, z * 0.7), Vector3(-z * 0.5, 0, x * 0.5))
+			_add(root, _box(0.34, 0.03, 0.34), metal, Vector3(-0.12, 0.45, 0))
+			_add(root, _box(0.24, 0.07, 0.24), body, Vector3(-0.12, 0.92, 0))
+			_add(root, _cyl(0.13, 0.13, 0.04, 16), light, Vector3(-0.12, 1.04, 0), Vector3(PI / 2, 0, 0))
+			_add(root, _cyl(0.05, 0.05, 0.45, 8), _mat(Color(0.3, 0.95, 0.85)), Vector3(-0.12, 0.26, 0))
+			if fac == 0:
+				_add(root, _box(0.36, 0.26, 0.4), body, Vector3(0.34, 0.18, 0))
+			else:
+				_add(root, _cyl(0.2, 0.22, 0.26, 14), body, Vector3(0.34, 0.18, 0))
+			var mg := Node3D.new()
+			mg.name = "Turret"
+			mg.position = Vector3(0.34, 0.36, 0)
+			root.add_child(mg)
+			_add(mg, _box(0.12, 0.09, 0.12), dark, Vector3.ZERO)
+			_add(mg, _box(0.03, 0.03, 0.24), metal, Vector3(0, 0.01, 0.14))
 		"turm":
 			_add(root, _cyl(0.28, 0.34, 0.36, 8 if fac == 0 else 16), concrete, Vector3(0, 0.24, 0))
 			var tur := Node3D.new()

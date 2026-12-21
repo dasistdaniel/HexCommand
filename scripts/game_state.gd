@@ -49,6 +49,9 @@ var _auto_idle: Array = []      # je Gruppe die untätigen Einheiten, die noch l
 const AUTO_SQUADS := 12          # bei 20 Schritten pro Sekunde bis zu 1200 Einheiten pro Sekunde
 var _next_group := 1
 var _auto_claims: Dictionary = {}   # Spieler -> {Feld: Ablaufzeit}
+var _resources := PackedInt32Array()   # alle Rohstofffelder
+var _clearing: Dictionary = {}      # Pionier -> bis wann er wartet, dass sein Feld frei wird
+var _post_claims: Dictionary = {}   # dasselbe für Posten an der Grenze und an der Basis
 
 
 func setup(cfg: Dictionary) -> void:
@@ -60,7 +63,10 @@ func setup(cfg: Dictionary) -> void:
 	_setup_core()
 	win_percent = cfg["win"]
 	walkable_total = 0
+	_resources.clear()
 	for i in grid.n:
+		if grid.resource[i] == 1:
+			_resources.append(i)
 		if grid.terrain_ok(i):
 			walkable_total += 1
 	for pi in pcfgs.size():
@@ -250,6 +256,49 @@ func can_place(p: PlayerState, item: String, hx: int) -> String:
 	return "Außerhalb des Bauradius"
 
 
+## Siegziel "Basis zerstören" statt Kartenanteil?
+func win_base() -> bool:
+	return win_percent == NetProto.WIN_BASE
+
+
+## Darf pid auf hx einen Förderturm bauen? "" = ja, sonst der Grund
+func derrick_reason(pid: int, hx: int) -> String:
+	if hx < 0 or grid.resource[hx] != 1:
+		return "Fördertürme gehen nur auf Rohstofffeldern"
+	if grid.building[hx] != 0:
+		return "Hier steht schon ein Gebäude"
+	if grid.tile_owner[hx] != pid or grid.control[hx] < 100.0:
+		return "Das Rohstofffeld gehört dir noch nicht ganz"
+	for j in grid.nbs[hx]:
+		if grid.terrain_ok(j) and not _secured(j, pid):
+			return "Das Rohstofffeld ist noch nicht ganz von eigenen Feldern umgeben"
+	if _is_passage(hx):
+		return "Hier würde der Turm den Weg versperren"
+	return ""
+
+
+## Feld ganz in der Hand von pid oder Verbündeten
+func _secured(hx: int, pid: int) -> bool:
+	return grid.tile_owner[hx] >= 0 and grid.control[hx] >= 100.0 and allied(grid.tile_owner[hx], pid)
+
+
+## Kämen die Nachbarfelder ohne hx nicht mehr (auf kurzem Weg) zueinander?
+func _is_passage(hx: int) -> bool:
+	var around: Array = Array(grid.nbs[hx]).filter(func(j): return grid.walkable(j))
+	if around.size() < 2:
+		return false
+	var seen := {hx: true, around[0]: true}
+	var queue := [around[0]]
+	var head := 0
+	while head < queue.size():
+		for j in grid.nbs[queue[head]]:
+			if not seen.has(j) and grid.walkable(j) and grid.dist(j, hx) <= 5:
+				seen[j] = true
+				queue.append(j)
+		head += 1
+	return around.any(func(j): return not seen.has(j))
+
+
 ## Gleiches Team (oder derselbe Spieler)?
 func allied(a: int, b: int) -> bool:
 	if a == b:
@@ -356,7 +405,7 @@ func _exec(c: Dictionary) -> void:
 		"prod_squad":
 			p.prod_squad = clampi(int(c["squad"]), 0, 9)
 		"new_auto":
-			p.new_auto = clampi(int(c["level"]), 0, 3)
+			p.new_auto = clampi(int(c["level"]), 0, Defs.AUTO_MAX)
 		"move":
 			_cmd_move(pid, c["units"], c["hex"], c.get("amove", false))
 		"attack":
@@ -374,7 +423,7 @@ func _exec(c: Dictionary) -> void:
 				u.target_id = 0
 		"deploy":
 			for u in _owned_units(pid, c["units"]):
-				if u.def.get("mcv", false):
+				if u.def.get("mcv", false) or u.def.get("builder", false):
 					u.order = {"type": "deploy"}
 		"rally":
 			p.rally[c["cat"]] = c["hex"]
@@ -490,13 +539,20 @@ func _cmd_auto(pid: int, ids: Array, level: int) -> void:
 	var gid := _next_group
 	_next_group += 1
 	for u in units:
-		u.auto_mode = clampi(level, 0, 3)
+		u.auto_mode = _auto_for(u, level)
 		u.auto_anchor = anchor
 		u.auto_group = gid
 		if level > 0 and u.order.get("type", "") != "attack":
 			u.order = {}
 			u.path.clear()
 	_auto_t = 0.0
+
+
+## Pioniere kennen nur eine Automatik: Rohstofffelder suchen und ausbauen
+func _auto_for(u: Entity, level: int) -> int:
+	if level > 0 and u.def.get("builder", false):
+		return Defs.AUTO_HUNT
+	return clampi(level, 0, Defs.AUTO_MAX)
 
 
 ## Steuert Einheiten im Auto-Modus: untätige Trupps suchen sich das nächste Feld zum Erobern.
@@ -519,8 +575,15 @@ func _collect_auto() -> void:
 		for k in cl.keys():
 			if cl[k] < time or (allied(grid.tile_owner[k], pid) and grid.control[k] >= 100.0):
 				cl.erase(k)
+	for cl: Dictionary in _post_claims.values():
+		for k in cl.keys():
+			if cl[k] < time:
+				cl.erase(k)
 	var groups := {}
 	for p in players:
+		if p.alive:
+			for e: Entity in core.idle_hunters(p.id):
+				groups["p%d" % e.id] = [e]   # jeder Pionier geht allein
 		if p.is_ai:
 			continue
 		for e: Entity in core.idle_units(p.id):
@@ -550,10 +613,21 @@ func _send_auto_squad() -> void:
 	if squad.is_empty():
 		return
 	lead = squad[0]
-	if not _auto_claims.has(lead.owner_id):
-		_auto_claims[lead.owner_id] = {}
-	var claims: Dictionary = _auto_claims[lead.owner_id]
-	var tgt := core.auto_target(lead.owner_id, lead.hex, lead.auto_anchor, lead.auto_mode, claims)
+	var builder: bool = lead.def.get("builder", false)
+	var book := _post_claims if builder or lead.auto_mode in [5, 6] else _auto_claims
+	if not book.has(lead.owner_id):
+		book[lead.owner_id] = {}
+	var claims: Dictionary = book[lead.owner_id]
+	var tgt: int
+	if lead.auto_mode == Defs.AUTO_HUNT:
+		tgt = _hunt_target(lead, claims)
+		if builder and tgt == lead.hex:
+			lead.order = {"type": "deploy"}
+			return
+	elif lead.auto_mode >= 4:
+		tgt = core.post_target(lead, lead.auto_mode, claims)
+	else:
+		tgt = core.auto_target(lead.owner_id, lead.hex, lead.auto_anchor, lead.auto_mode, claims)
 	if tgt < 0:
 		return
 	claims[tgt] = time + 30.0
@@ -561,6 +635,34 @@ func _send_auto_squad() -> void:
 	for u in squad:
 		u.order = {"type": "amove"}
 		_move_to(u, dests[u.id])
+
+
+## Ressourcenjäger: nächstes fremdes Rohstofffeld (auch mit gegnerischem Förderturm), dann der Ring
+## darum, damit gebaut werden kann. Pioniere bauen zuerst, wo es schon geht, und meiden Gegner.
+func _hunt_target(lead: Entity, claims: Dictionary) -> int:
+	var pid := lead.owner_id
+	var builder: bool = lead.def.get("builder", false)
+	var found: Array = []   # [Wert, Feld]
+	for hx in _resources:
+		var d := grid.dist(lead.hex, hx)
+		if grid.building[hx] != 0:
+			var b: Entity = ents.get(grid.building[hx])
+			if not builder and b != null and not allied(b.owner_id, pid) and is_visible_to(b, pid):
+				found.append([d - 3.0, hx])
+		elif not _secured(hx, pid):
+			found.append([d - 3.0, hx])
+		elif builder and derrick_reason(pid, hx) == "":
+			found.append([d - 6.0, hx])
+		else:
+			for j in grid.nbs[hx]:
+				if grid.walkable(j) and not _secured(j, pid):
+					found.append([float(grid.dist(lead.hex, j)), j])
+	found.sort()
+	for f in found:
+		var hx: int = f[1]
+		if (hx == lead.hex or not claims.has(hx)) and not (builder and core.enemy_near(hx, pid)):
+			return hx
+	return -1
 
 
 func _move_to(u: Entity, dest: int) -> void:
@@ -704,7 +806,7 @@ func _spawn_produced(p: PlayerState, item: String) -> bool:
 			joined = true
 			u.order = {"type": "move"}
 			_move_to(u, _distribute([u], mate.hex)[u.id])
-			u.auto_mode = mate.auto_mode
+			u.auto_mode = _auto_for(u, mate.auto_mode)
 			u.auto_anchor = mate.auto_anchor
 			u.auto_group = mate.auto_group
 	if not joined:
@@ -712,8 +814,9 @@ func _spawn_produced(p: PlayerState, item: String) -> bool:
 		if r >= 0:
 			u.order = {"type": "move"}
 			_move_to(u, _distribute([u], r)[u.id])
-		if p.new_auto > 0 and float(d["power"]) > 0.0:
-			u.auto_mode = p.new_auto
+		var level := Defs.AUTO_HUNT if p.is_ai and d.get("builder", false) else p.new_auto
+		if level > 0 and float(d["power"]) > 0.0:
+			u.auto_mode = _auto_for(u, level)
 			u.auto_anchor = r if r >= 0 else hx
 			u.auto_group = p.prod_group
 	message.emit(p.id, String(d["name"]) + " bereit")
@@ -735,6 +838,9 @@ func _rebuild_hex_units() -> void:
 
 ## Baufahrzeug ist am Ziel (ruft core auf)
 func _deploy(u: Entity) -> void:
+	if u.def.get("builder", false):
+		_build_derrick(u)
+		return
 	var hx := u.hex
 	var slots := int(u.def["slots"])
 	u.order = {}
@@ -755,6 +861,46 @@ func _deploy(u: Entity) -> void:
 	announce.emit(u.owner_id, "mcv_deployed", hx)
 
 
+## Pionier wird zum Förderturm. Stehen noch andere eigene Einheiten auf dem Feld, rücken sie erst
+## zur Seite; der Befehl bleibt so lange bestehen.
+func _build_derrick(u: Entity) -> void:
+	var hx := u.hex
+	var pid := u.owner_id
+	var reason := derrick_reason(pid, hx)
+	if reason == "" and grid.occ[hx] > int(u.def["slots"]):
+		if not _clearing.has(u.id):
+			_clearing[u.id] = time + 6.0
+			_clear_hex(hx, u)
+		if time < _clearing[u.id]:
+			return
+		reason = "Das Feld muss frei sein"
+	_clearing.erase(u.id)
+	u.order = {}
+	if reason != "":
+		if u.auto_mode == 0:
+			message.emit(pid, reason)
+		return
+	grid.occ[hx] -= int(u.def["slots"])
+	u.dead = true
+	ents.erase(u.id)
+	spawn_building(pid, "foerderturm", hx)
+	players[pid].stats["bld"] += 1
+	message.emit(pid, "Förderturm errichtet")
+	announce.emit(pid, "derrick_built", hx)
+
+
+func _clear_hex(hx: int, keep: Entity) -> void:
+	for e: Entity in ents.values():
+		if e.kind != "unit" or e.id == keep.id or e.owner_id != keep.owner_id or e.hex != hx or e.is_air() \
+				or e.next_hex >= 0 or not e.path.is_empty():
+			continue
+		for j in grid.nbs[hx]:
+			if grid.walkable(j) and grid.occ[j] + int(e.def["slots"]) <= Defs.HEX_CAPACITY:
+				e.order = {"type": "move"}
+				_move_to(e, j)
+				break
+
+
 # ---------------------------------------------------------------- Kampf
 
 func _in_range(src: Entity, t: Entity) -> bool:
@@ -769,6 +915,8 @@ func _can_hit(src: Entity, t: Entity) -> bool:
 # ---------------------------------------------------------------- Statistik, Sicht, Sieg
 
 func _update_stats() -> void:
+	if running and win_base():
+		_check_bases()
 	var tiles := PackedInt32Array()
 	var res_tiles := PackedInt32Array()
 	tiles.resize(players.size())
@@ -784,11 +932,16 @@ func _update_stats() -> void:
 		p.tiles = tiles[p.id]
 		p.res_tiles = res_tiles[p.id]
 	var has := {}
+	var derricks := PackedInt32Array()
+	derricks.resize(players.size())
 	for e: Entity in ents.values():
 		has[e.owner_id] = true
+		if e.type == "foerderturm":
+			derricks[e.owner_id] += 1
 	var alive: Array = []
 	for p in players:
-		p.income = (p.tiles * Defs.INCOME_TILE + p.res_tiles * Defs.INCOME_RESOURCE) * p.income_mult
+		p.income = (p.tiles * Defs.INCOME_TILE + p.res_tiles * Defs.INCOME_RESOURCE
+				+ derricks[p.id] * Defs.INCOME_DERRICK) * p.income_mult
 		p.percent = 100.0 * p.tiles / walkable_total
 		if p.alive and not p.left and not has.has(p.id):
 			p.alive = false
@@ -808,7 +961,7 @@ func _update_stats() -> void:
 	for p in alive:
 		alive_teams[p.team] = true
 	for tm in alive_teams.keys():
-		if tperc[tm] >= win_percent:
+		if not win_base() and tperc[tm] >= win_percent:
 			_end(tm)
 			return
 	if alive_teams.size() == 1:
@@ -860,6 +1013,27 @@ func player_left(pid: int, reason := "hat das Spiel verlassen") -> void:
 			_remove(e)
 	message.emit(-1, "%s %s" % [p.pname, reason])
 	_update_stats()
+
+
+## Siegziel "Basis zerstören": wer keinen Bauhof mehr hat, scheidet mit allem aus, was er noch besitzt.
+## Ein Baufahrzeug rettet nicht, ein rechtzeitig aufgebauter zweiter Bauhof schon.
+func _check_bases() -> void:
+	var has := {}
+	for e: Entity in ents.values():
+		if e.type == "bauhof":
+			has[e.owner_id] = true
+	for p in players:
+		if not p.alive or has.has(p.id):
+			continue
+		p.alive = false
+		for cat in Defs.CATS:
+			p.queues[cat] = {"item": "", "progress": 0.0, "ready": false, "list": []}
+		for e: Entity in ents.values():
+			if e.owner_id == p.id:
+				events.append({"t": "boom", "p": e.pos, "s": 1.6 if e.kind == "building" else 0.5, "h": e.hex})
+				_remove(e)
+		message.emit(-1, "Die Basis von %s ist zerstört" % p.pname)
+		announce.emit(-1, "player_defeated", -1)
 
 
 ## Entfernt ein Objekt ohne Explosion und ohne Verlust-Statistik

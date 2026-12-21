@@ -3,6 +3,9 @@ extends RefCounted
 ## Einfache KI: baut die Basis aus, produziert Einheiten, erobert Felder in Gruppen
 ## und verteidigt die Basis. Sie nutzt dieselben Befehle wie ein menschlicher Spieler.
 
+const WAVE_FIRST := 240.0      # Siegziel "Basis zerstören": erster Großangriff, danach alle WAVE_SECS
+const WAVE_SECS := 75.0
+const WAVE_MIN := 8
 const GROUPS_PER_STEP := 2      # so viele Trupps bekommen je Simulationsschritt ein Ziel
 
 var game: GameState
@@ -11,6 +14,7 @@ var rng := RandomNumberGenerator.new()
 var _t := 0.0
 var _taste: Array = []        # Gegner -> Zufallszahl 0..1, siehe _enemy_base()
 var _def_t := 0.0
+var _wave_t := WAVE_FIRST
 var _step := 0                # nächster Teil der Planung: 0 Bauen, 1 Produktion, 2 Armee
 var _idle: Array = []         # untätige Einheiten, die noch ein Ziel brauchen
 var _resources := PackedInt32Array()
@@ -148,6 +152,17 @@ func _queue(item: String) -> void:
 
 func _produce(p: PlayerState) -> void:
 	var qi: Dictionary = p.queues["inf"]
+	# Pioniere für eingekreiste Rohstofffelder; sie finden dann selbst dorthin
+	if p.credits > 500.0 and not ("pionier" in ban) and game.can_build(p, "pionier") == "" \
+			and qi["item"] != "pionier" and not qi["list"].has("pionier"):
+		var pioneers := game.core.count_units(pid, "pionier")
+		if pioneers < 2:
+			var sites := 0
+			for i in _resources:
+				if game.derrick_reason(pid, i) == "":
+					sites += 1
+			if sites > pioneers:
+				_cmd({"type": "queue", "item": "pionier"})
 	if game.can_build(p, "schuetze") == "" and qi["list"].size() < 3 and p.credits > 150.0:
 		var ri := rng.randf()
 		_queue("raketen" if ri < 0.3 else ("scharf" if ri < 0.42 else "schuetze"))
@@ -202,11 +217,27 @@ func _army() -> void:
 				_cmd({"type": "move", "units": ids, "hex": threat, "amove": true})
 				return
 
+	if game.win_base() and game.time >= _wave_t:
+		_wave()
+
 	# Untätige Einheiten (auf gesichertem eigenen Feld) ziehen los, um Felder zu erobern
 	for k in claims.keys():
 		if claims[k] < game.time or (game.allied(g.tile_owner[k], pid) and g.control[k] >= 100.0):
 			claims.erase(k)
 	_idle = game.core.idle_units(pid)
+
+
+## Großangriff auf den nächsten Bauhof: zwei Drittel der Bodentruppen, die nächsten zuerst
+func _wave() -> void:
+	var g := game.grid
+	var goal := _enemy_base()
+	var army: Array = game.core.armed_units(pid).filter(func(u): return not u.is_air())
+	if goal < 0 or army.size() < WAVE_MIN:
+		_wave_t = game.time + 10.0
+		return
+	_wave_t = game.time + WAVE_SECS
+	army.sort_custom(func(a, b): return g.dist(a.hex, goal) < g.dist(b.hex, goal))
+	_cmd({"type": "move", "units": army.slice(0, ceili(army.size() * 2.0 / 3.0)).map(func(u): return u.id), "hex": goal, "amove": true})
 
 
 ## Ohne Befehl und, bei Bodeneinheiten, auf gesichertem eigenen Feld

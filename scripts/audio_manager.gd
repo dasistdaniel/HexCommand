@@ -13,6 +13,8 @@ const ANNOUNCE := {
 	"resource_captured": ["Rohstofffeld erobert", "resource", 6.0],
 	"tile_captured": ["", "capture", 0.35],
 	"mcv_deployed": ["Bauhof aufgebaut", "place", 2.0],
+	"derrick_built": ["Förderturm errichtet", "place", 2.0],
+	"derrick_attack": ["Förderturm wird angegriffen", "alarm", 15.0],
 	"low_funds": ["Unzureichende Geldmittel", "low_funds", 25.0],
 	"player_defeated": ["Spieler vernichtet", "explosion_big", 3.0],
 	"victory": ["Mission erfüllt", "victory", 1.0],

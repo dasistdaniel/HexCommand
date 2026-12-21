@@ -336,7 +336,8 @@ func _build_single() -> Control:
 	_choice(g, "Modus", "single/mode", ["Selbst spielen", "KI gegen KI"], _refresh_single)
 	_choice(g, "Kartengröße", "single/size", NetProto.SIZE_NAMES, _refresh_single)
 	_shape_btns = _choice(g, "Kartenform", "single/shape", NetProto.SHAPE_NAMES, _refresh_single)
-	_choice(g, "Siegziel", "single/win", ["40 %", "50 %", "60 %", "70 %", "80 %"], _refresh_single)
+	for b: Button in _choice(g, "Siegziel", "single/win", NetProto.WINS.map(NetProto.win_name), _refresh_single):
+		b.custom_minimum_size.x = 72   # sechs Knöpfe, sonst zu breit für 1280er Fenster
 	_slots_grid = GridContainer.new()
 	_slots_grid.columns = 6
 	_slots_grid.add_theme_constant_override("h_separation", 10)
@@ -461,9 +462,11 @@ func _refresh_single() -> void:
 	var size := int(GameSettings.get_v("single/size"))
 	var map := NetProto.map_cfg(size, shape, _slots.size())
 	var mode := "jeder gegen jeden" if teams.size() == _slots.size() else "%d Teams" % teams.size()
-	_map_info.text = "%s · %s · %d Spieler, %s · Sieg bei %d %% der Karte" % [
+	var win: float = NetProto.WINS[int(GameSettings.get_v("single/win"))]
+	_map_info.text = "%s · %s · %d Spieler, %s · %s" % [
 		"Sechseck, Kantenlänge %d" % ((int(map["w"]) >> 1) + 1) if map["hex"] else "%d×%d Felder" % [map["w"], map["h"]],
-		SIZE_INFO[size], _slots.size(), mode, int(NetProto.WINS[int(GameSettings.get_v("single/win"))])]
+		SIZE_INFO[size], _slots.size(), mode,
+		"Sieg, wenn alle gegnerischen Bauhöfe zerstört sind" if win == NetProto.WIN_BASE else "Sieg bei %d %% der Karte" % int(win)]
 
 
 func _slot_opt(k: int, key: String, items: Array) -> void:

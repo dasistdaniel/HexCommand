@@ -2,6 +2,8 @@ class_name Defs
 extends RefCounted
 ## Alle Spielwerte an einer Stelle: Gelände, Einheiten, Gebäude, Balance.
 
+const AUTO_MAX := 7                # höchster Auto-Modus, siehe Entity.auto_mode
+const AUTO_HUNT := 7               # Ressourcenjäger
 const TICK := 0.05                 # Simulationsschritt (20 Ticks/s)
 const HEX_W := 1.7320508           # Breite eines Hexfelds (Radius 1)
 const ROW_H := 1.5                 # Zeilenabstand
@@ -14,6 +16,7 @@ const START_CREDITS := 2500.0
 # Einkommen pro Sekunde
 const INCOME_TILE := 0.15
 const INCOME_RESOURCE := 3.0
+const INCOME_DERRICK := 2.0        # zusätzlich, wenn auf dem Rohstofffeld ein Förderturm steht
 
 # Eroberung: Kontrollpunkte pro Sekunde = BASE + PER_POWER * Kraftvorsprung (max MAX)
 const CAPTURE_BASE := 8.0
@@ -50,6 +53,11 @@ const UNITS := {
 		"speed": 1.3, "range": 3, "dmg": 45.0, "rof": 2.2, "armor": "inf", "weapon": "sniper",
 		"vs": {"inf": 1.0, "veh": 0.08, "bld": 0.05}, "power": 1.0, "sight": 6, "req": [],
 		"desc": "Sieht weit (6 Felder) und trifft Infanterie auf Reichweite 3. Gegen Fahrzeuge und Gebäude fast wirkungslos."},
+	# builder: wird auf einem eigenen, eingekreisten Rohstofffeld zum Förderturm
+	"pionier": {"name": "Pionier", "cat": "inf", "cost": 400, "time": 10.0, "hp": 70.0, "slots": 1,
+		"speed": 1.5, "range": 0, "dmg": 0.0, "rof": 1.0, "armor": "inf", "weapon": "",
+		"vs": {}, "power": 1.0, "sight": 3, "req": [], "builder": true,
+		"desc": "Unbewaffnet. Nimmt Rohstofffelder ein und baut darauf einen Förderturm (Taste B), sobald ringsum alles dir gehört. Wird dabei verbraucht."},
 	"buggy": {"name": "Buggy", "cat": "veh", "cost": 450, "time": 6.0, "hp": 180.0, "slots": 4,
 		"speed": 3.0, "range": 1, "dmg": 9.0, "rof": 0.45, "armor": "veh", "weapon": "mg",
 		"vs": {"inf": 1.0, "veh": 0.4, "bld": 0.25}, "power": 2.0, "sight": 5, "req": [],
@@ -91,6 +99,10 @@ const BUILDINGS := {
 		"desc": "Verteidigung mit Reichweite 3, auch gegen Hubschrauber."},
 	"flugplatz": {"name": "Flugplatz", "cat": "bld", "cost": 2000, "time": 16.0, "hp": 1100.0, "sight": 4,
 		"buildable": true, "req": ["fabrik"], "desc": "Baut Hubschrauber."},
+	"foerderturm": {"name": "Förderturm", "cat": "bld", "cost": 400, "time": 0.0, "hp": 600.0, "sight": 3,
+		"buildable": false, "req": [], "range": 2, "dmg": 8.0, "rof": 1.0, "weapon": "mg",
+		"vs": {"inf": 1.0, "veh": 0.4, "bld": 0.2},
+		"desc": "Bringt 2 $/s zusätzlich und schützt das Rohstofffeld: Gegner müssen ihn erst zerstören."},
 }
 
 ## Produktionsreihen: Baumenü-Reiter und Warteschlange je Kategorie
@@ -99,7 +111,7 @@ const CAT_NAMES := {"bld": "Gebäude", "inf": "Infanterie", "veh": "Fahrzeuge", 
 const PRODUCER := {"bld": "bauhof", "inf": "kaserne", "veh": "fabrik", "air": "flugplatz"}
 const BUILD_MENU := {
 	"bld": ["kaserne", "fabrik", "turm", "flugplatz"],
-	"inf": ["schuetze", "raketen", "scharf"],
+	"inf": ["schuetze", "raketen", "scharf", "pionier"],
 	"veh": ["buggy", "panzer", "flak", "artillerie", "baufahrzeug"],
 	"air": ["heli"],
 }

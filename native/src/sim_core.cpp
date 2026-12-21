@@ -261,6 +261,7 @@ void SimCore::rebuild(const Dictionary &ents, bool full) {
 	teams = game->get("teams");
 	if ((int)alarm_t.size() < teams.size()) {
 		alarm_t.resize(teams.size(), -100.0);
+		derrick_alarm_t.resize(teams.size(), -100.0);
 	}
 	if (!full) {
 		size_t to = 0;
@@ -703,7 +704,14 @@ void SimCore::fire(Entity *src, Entity *t) {
 void SimCore::damage(Entity *t, double dmg, Entity *src) {
 	t->hp -= dmg;
 	if (t->is_bld) {
-		if (time - alarm_t[t->owner_id] > ALARM_SECS) {
+		const bool derrick = resource[t->hex] == 1; // auf Rohstofffeldern stehen nur Fördertürme
+		if (derrick) {
+			if (time - derrick_alarm_t[t->owner_id] > ALARM_SECS) {
+				derrick_alarm_t[t->owner_id] = time;
+				game->emit_signal("message", t->owner_id, String::utf8("Ein Förderturm wird angegriffen!"));
+				game->emit_signal("announce", t->owner_id, "derrick_attack", t->hex);
+			}
+		} else if (time - alarm_t[t->owner_id] > ALARM_SECS) {
 			alarm_t[t->owner_id] = time;
 			game->emit_signal("message", t->owner_id, String::utf8("Unsere Basis wird angegriffen!"));
 			game->emit_signal("announce", t->owner_id, "base_attack", t->hex);
@@ -922,6 +930,25 @@ bool SimCore::enemy_on(int hx, int pid) const {
 	return false;
 }
 
+bool SimCore::enemy_derrick(int hx, int pid) const {
+	if (resource[hx] != 1 || building[hx] == 0) {
+		return false;
+	}
+	const Entity *b = alive(building[hx]);
+	return b && !allied(b->owner_id, pid) && is_visible_to(b, pid);
+}
+
+bool SimCore::enemy_near(int hx, int pid) {
+	ERR_FAIL_INDEX_V(hx, n, false);
+	open();
+	bool found = enemy_on(hx, pid);
+	for (int j : nbs[hx]) {
+		found = found || enemy_on(j, pid);
+	}
+	close();
+	return found;
+}
+
 int SimCore::auto_target(int pid, int from, int anchor, int level, const Dictionary &claims) {
 	ERR_FAIL_INDEX_V(from, n, -1);
 	ERR_FAIL_INDEX_V(anchor, n, -1);
@@ -941,7 +968,7 @@ int SimCore::auto_target(int pid, int from, int anchor, int level, const Diction
 				}
 				const int own = tile_owner[i];
 				const bool friendly = own >= 0 && allied(own, pid);
-				if ((friendly && control[i] >= 100.0f) || !walkable(i) || (level == 1 && own >= 0 && !friendly)) {
+				if ((friendly && control[i] >= 100.0f) || !(walkable(i) || (level == 3 && enemy_derrick(i, pid))) || (level == 1 && own >= 0 && !friendly)) {
 					continue;
 				}
 				// kleine feste Streuung, damit nicht alle dieselbe Richtung nehmen
@@ -961,6 +988,233 @@ int SimCore::auto_target(int pid, int from, int anchor, int level, const Diction
 	}
 	close();
 	return best;
+}
+
+// Eigenes (oder verbündetes) Feld, an das begehbares fremdes Land grenzt?
+int SimCore::front_kind(int i, int pid) const {
+	if (tile_owner[i] < 0 || !allied(tile_owner[i], pid) || !walkable(i)) {
+		return 0;
+	}
+	int kind = 0;
+	for (int j : nbs[i]) {
+		if (!terrain_ok(j) || (tile_owner[j] >= 0 && allied(tile_owner[j], pid))) {
+			continue;
+		}
+		if (tile_owner[j] >= 0) {
+			return 2;
+		}
+		kind = 1;
+	}
+	return kind;
+}
+
+int SimCore::crowd(int i, int pid) const {
+	int c = 0;
+	auto count = [&](int hx) {
+		for (const Entity *e : hex_units[hx]) {
+			if (!e->dead && !e->is_bld && !e->air && e->owner_id == pid) {
+				c++;
+			}
+		}
+	};
+	count(i);
+	for (int j : nbs[i]) {
+		count(j);
+	}
+	return c;
+}
+
+// Nächstes fremdes Feld an der Grenze. Es muss an mindestens zwei eigene Felder stoßen, und Lücken
+// gehen vor: so rückt die Front als Ganzes vor statt in einer Linie. In einem Engpass, der nur ein
+// Feld breit ist, reicht eins; ebenso, wenn es sonst nirgends mehr weitergeht.
+int SimCore::front_push(int pid, int from, const Dictionary &claims) const {
+	int best = -1, thin = -1;
+	double best_s = INFINITY, thin_s = INFINITY;
+	bool any = false; // gibt es Felder, die die Regel erfüllen (auch schon vergebene)?
+	for (int i = 0; i < n; i++) {
+		const int own = tile_owner[i];
+		const bool friendly = own >= 0 && allied(own, pid);
+		if (!(walkable(i) || enemy_derrick(i, pid)) || (friendly && control[i] >= 100.0f)) {
+			continue;
+		}
+		int held = 0, ground = 0;
+		for (int j : nbs[i]) {
+			if (terrain_ok(j)) {
+				ground++;
+				held += tile_owner[j] >= 0 && allied(tile_owner[j], pid);
+			}
+		}
+		if (held == 0 && !friendly) {
+			continue;
+		}
+		const bool solid = friendly || held >= std::min(2, ground - 1);
+		any = any || solid;
+		if (claims.has(i)) {
+			continue;
+		}
+		double s = (double)dist(from, i) + (double)((int64_t(i) * 7919) % 100) * 0.003 - 1.5 * held;
+		if (resource[i] == 1) {
+			s -= 2.0;
+		}
+		if (own >= 0 && !friendly) {
+			s -= 0.5;
+		}
+		if (solid && s < best_s) {
+			best_s = s;
+			best = i;
+		} else if (!solid && s < thin_s) {
+			thin_s = s;
+			thin = i;
+		}
+	}
+	return any ? best : thin;
+}
+
+static const int POST_FULL = 12;     // so viele auf einem Posten und daneben sind genug
+static const int POST_ALARM = 8;     // so weit laufen Trupps zu einem Einbruch
+static const int GUARD_NEAR = 5;     // Ring um den Bauhof, knapp außerhalb des Bauradius
+static const int GUARD_FAR = 6;
+
+int SimCore::front_hold(const Entity *lead, const Dictionary &claims) const {
+	const int pid = lead->owner_id;
+	const int from = lead->hex;
+	// Einbruch in der Nähe: Gegner auf eigenem Gebiet
+	const Entity *foe = nullptr;
+	int foe_d = POST_ALARM + 1;
+	for (int hx : used_hexes) {
+		if (tile_owner[hx] < 0 || !allied(tile_owner[hx], pid) || dist(from, hx) >= foe_d) {
+			continue;
+		}
+		for (const Entity *e : hex_units[hx]) {
+			if (!e->dead && !e->is_bld && !allied(e->owner_id, pid) && (!e->air || lead->aa) && terrain_ok(hx) &&
+					is_visible_to(e, pid)) {
+				foe = e;
+				foe_d = dist(from, hx);
+				break;
+			}
+		}
+	}
+	if (foe) {
+		return reaches(lead, foe) ? -1 : foe->hex;
+	}
+	// Steht der Trupp schon an der Grenze (oder direkt dahinter)?
+	int here = front_kind(from, pid);
+	for (int j : nbs[from]) {
+		here = std::max(here, front_kind(j, pid));
+	}
+	const int load = crowd(from, pid);
+	if (here == 2 && load <= POST_FULL) {
+		return -1;
+	}
+	int best = -1;
+	double best_s = INFINITY;
+	for (int i = 0; i < n; i++) {
+		if (tile_owner[i] < 0) {
+			continue;
+		}
+		const double d = dist(from, i);
+		if (d >= best_s || claims.has(i)) {
+			continue;
+		}
+		const int kind = front_kind(i, pid);
+		if (kind == 0) {
+			continue;
+		}
+		const int c = crowd(i, pid);
+		if (here > 0 && load > POST_FULL ? c + 5 >= load : here == 1 && (kind == 1 || d > 12 || c + 5 > POST_FULL)) {
+			continue; // von einem brauchbaren Posten nur weg, wenn es woanders klar besser ist
+		}
+		// Grenze zum Gegner geht vor, volle Abschnitte kommen zuletzt
+		const double s = d + (kind == 1 ? 12.0 : 0.0) + 1.5 * std::max(0, c - 5);
+		if (s < best_s) {
+			best_s = s;
+			best = i;
+		}
+	}
+	return best;
+}
+
+int SimCore::base_guard(const Entity *lead, const Dictionary &claims) const {
+	const int pid = lead->owner_id;
+	const int from = lead->hex;
+	// nächster Bauhof; ohne Bauhof das nächste andere Gebäude
+	const Entity *base = nullptr;
+	int base_d = 0;
+	for (const Ref<Entity> &b : list) {
+		if (!b->is_bld || b->dead || b->owner_id != pid) {
+			continue;
+		}
+		const int d = dist(from, b->hex) + (b->type == String("bauhof") ? 0 : 10000);
+		if (!base || d < base_d) {
+			base = b.ptr();
+			base_d = d;
+		}
+	}
+	if (!base) {
+		return -1;
+	}
+	// Gegner nahe der Basis: hin, aber nie weiter hinaus
+	const Entity *foe = nullptr;
+	int foe_d = 0;
+	for (int hx : used_hexes) {
+		if (!terrain_ok(hx) || dist(base->hex, hx) > GUARD_FAR + 3) {
+			continue;
+		}
+		const int d = dist(from, hx);
+		if (foe && d >= foe_d) {
+			continue;
+		}
+		for (const Entity *e : hex_units[hx]) {
+			if (!e->dead && !e->is_bld && !allied(e->owner_id, pid) && (!e->air || lead->aa) && is_visible_to(e, pid)) {
+				foe = e;
+				foe_d = d;
+				break;
+			}
+		}
+	}
+	if (foe) {
+		return reaches(lead, foe) ? -1 : foe->hex;
+	}
+	const int here = dist(base->hex, from);
+	const bool posted = here >= GUARD_NEAR && here <= GUARD_FAR;
+	const int load = crowd(from, pid);
+	if (posted && load <= POST_FULL) {
+		return -1;
+	}
+	int best = -1;
+	double best_s = INFINITY;
+	for (int i = 0; i < n; i++) {
+		const int r = dist(base->hex, i);
+		if (r < GUARD_NEAR || r > GUARD_FAR || !walkable(i) || claims.has(i)) {
+			continue;
+		}
+		const int c = crowd(i, pid);
+		if (posted && c + 5 >= load) {
+			continue;
+		}
+		const double s = (double)dist(from, i) + 1.5 * c;
+		if (s < best_s) {
+			best_s = s;
+			best = i;
+		}
+	}
+	return best;
+}
+
+int SimCore::post_target(const Ref<Entity> &lead, int level, const Dictionary &claims) {
+	ERR_FAIL_COND_V(lead.is_null() || level < 4 || level > 6, -1);
+	ERR_FAIL_INDEX_V(lead->hex, n, -1);
+	open();
+	int out = -1;
+	if (level == 4) {
+		out = front_push(lead->owner_id, lead->hex, claims);
+	} else if (level == 5) {
+		out = front_hold(lead.ptr(), claims);
+	} else {
+		out = base_guard(lead.ptr(), claims);
+	}
+	close();
+	return out;
 }
 
 // ---------------------------------------------------------------- Suchen für die KI
@@ -1002,6 +1256,19 @@ Array SimCore::idle_units(int pid) {
 	return out;
 }
 
+Array SimCore::idle_hunters(int pid) {
+	Array out;
+	open();
+	for (const Ref<Entity> &e : list) {
+		if (!e->dead && !e->is_bld && !e->armed && e->auto_mode == 7 && e->owner_id == pid && e->order.is_empty() &&
+				e->next_hex < 0 && e->path.is_empty() && allied(tile_owner[e->hex], pid) && control[e->hex] >= 100.0f) {
+			out.push_back(e);
+		}
+	}
+	close();
+	return out;
+}
+
 Array SimCore::buildings(int pid, const String &type) const {
 	Array out;
 	const bool any = type.is_empty();
@@ -1034,8 +1301,8 @@ int SimCore::threat(int pid, int radius) {
 	const int64_t others = ~(int64_t(1) << teams[pid]);
 	const Entity *first = nullptr;
 	for (const Ref<Entity> &b : list) {
-		if (!b->is_bld || b->dead || b->owner_id != pid) {
-			continue;
+		if (!b->is_bld || b->dead || b->owner_id != pid || b->type == String("foerderturm")) {
+			continue; // für entfernte Fördertürme soll nicht jedes Mal die Armee umkehren
 		}
 		for (int j : near(b->hex, radius)) {
 			if ((hex_teams[j] & others) == 0) {
@@ -1085,7 +1352,7 @@ int SimCore::capture_target(int pid, int from, const PackedInt32Array &resources
 	auto consider = [&](int i, int d, double bonus) {
 		const int own = tile_owner[i];
 		const bool friendly = own >= 0 && allied(own, pid);
-		if ((friendly && control[i] >= 100.0f) || !walkable(i) || claims.has(i)) {
+		if ((friendly && control[i] >= 100.0f) || !(walkable(i) || enemy_derrick(i, pid)) || claims.has(i)) {
 			return;
 		}
 		double s = d + rng->randf() * LUCK - bonus;
@@ -1202,7 +1469,10 @@ void SimCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("auto_target", "pid", "from", "anchor", "level", "claims"), &SimCore::auto_target);
 	ClassDB::bind_method(D_METHOD("units", "pid"), &SimCore::units);
 	ClassDB::bind_method(D_METHOD("armed_units", "pid"), &SimCore::armed_units);
+	ClassDB::bind_method(D_METHOD("post_target", "lead", "level", "claims"), &SimCore::post_target);
 	ClassDB::bind_method(D_METHOD("idle_units", "pid"), &SimCore::idle_units);
+	ClassDB::bind_method(D_METHOD("idle_hunters", "pid"), &SimCore::idle_hunters);
+	ClassDB::bind_method(D_METHOD("enemy_near", "hx", "pid"), &SimCore::enemy_near);
 	ClassDB::bind_method(D_METHOD("buildings", "pid", "type"), &SimCore::buildings);
 	ClassDB::bind_method(D_METHOD("count_units", "pid", "type"), &SimCore::count_units);
 	ClassDB::bind_method(D_METHOD("enemy_air", "pid"), &SimCore::enemy_air);

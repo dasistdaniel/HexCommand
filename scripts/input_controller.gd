@@ -2,7 +2,7 @@ class_name InputController
 extends Node
 ## Maus und Tastatur des lokalen Spielers. Erzeugt nur Befehle für GameState.
 
-const AUTO_NAMES := ["Aus", "Defensiv", "Offensiv", "Aggressiv"]
+const AUTO_NAMES := ["Aus", "Defensiv", "Offensiv", "Aggressiv", "Front-Offensive", "Front halten", "Basis schützen", "Ressourcenjäger"]
 
 var game: GameState
 var view: WorldView
@@ -147,7 +147,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif Keys.is_action(k, "auto"):
 			var units := selected_units()
 			if not units.is_empty():
-				set_auto((units[0].auto_mode + 1) % 4)
+				set_auto(units[0].auto_mode + 1 if units[0].auto_mode < 3 else 0)
+		elif Keys.is_action(k, "front_push"):
+			set_auto(4)
+		elif Keys.is_action(k, "front_hold"):
+			set_auto(5)
+		elif Keys.is_action(k, "base_guard"):
+			set_auto(6)
+		elif Keys.is_action(k, "hunt"):
+			set_auto(Defs.AUTO_HUNT)
 		elif Keys.is_action(k, "stop"):
 			game.submit_command({"type": "stop", "player": pid, "units": _ids(selected_units())})
 			snd("cancel")
@@ -317,7 +325,7 @@ func set_auto(level: int) -> void:
 	if units.is_empty():
 		return
 	game.submit_command({"type": "auto", "player": pid, "units": _ids(units), "level": level})
-	hud.show_message("Auto-Erobern: " + AUTO_NAMES[level])
+	hud.show_message("Automatik: " + AUTO_NAMES[level])
 	snd("confirm")
 
 

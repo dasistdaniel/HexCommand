@@ -42,17 +42,23 @@ var item_buttons: Dictionary = {}
 var info_label: Label
 var tile_label: Label
 var deploy_btn: Button
-var auto_box: HBoxContainer
+var derrick_btn: Button
+var auto_box: VBoxContainer
 var auto_buttons: Array = []
 var new_auto_buttons: Array = []
 var minimap: Minimap
 
-const AUTO_COLORS := [Color(0.8, 0.8, 0.8), Color(0.35, 0.95, 0.35), Color(1.0, 0.85, 0.2), Color(1.0, 0.3, 0.25)]
+const AUTO_COLORS := [Color(0.8, 0.8, 0.8), Color(0.35, 0.95, 0.35), Color(1.0, 0.85, 0.2), Color(1.0, 0.3, 0.25),
+	Color(1.0, 0.55, 0.1), Color(0.3, 0.85, 1.0), Color(0.75, 0.6, 1.0), Color(0.3, 1.0, 0.85)]
 const AUTO_TIPS := [
 	"Automatik aus",
 	"Defensiv: erobert nur freie neutrale Felder in unmittelbarer Umgebung (3 Felder)",
 	"Offensiv: erobert auch gegnerische Felder in der Nähe, auf denen keine Gegner stehen",
 	"Aggressiv: greift auch Felder an, die vom Gegner besetzt sind",
+	"Front-Offensive: geht zur nächsten Grenze und schiebt sie Feld für Feld vor, auch gegen Gegner",
+	"Front halten: verteilt sich entlang der Grenze (zuerst zum Gegner) und wehrt Einbrüche ab",
+	"Basis schützen: bleibt rund um den nächsten Bauhof und greift Gegner an, die der Basis nahe kommen",
+	"Ressourcenjäger: nimmt Rohstofffelder und die Felder ringsum ein und zerstört gegnerische Fördertürme",
 ]
 var msg_box: VBoxContainer
 var cat := "bld"
@@ -306,7 +312,7 @@ func _build_top_bar() -> void:
 	share_bar.custom_minimum_size = Vector2(160, 14)
 	share_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	share_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	share_bar.tooltip_text = "Kartenanteil: dein Team von links, Gegner von rechts. Gestrichelt: Siegziel." if pid >= 0 \
+	share_bar.tooltip_text = "Kartenanteil: dein Team von links, Gegner von rechts." + ("" if game.win_base() else " Gestrichelt: Siegziel.") if pid >= 0 \
 		else "Kartenanteil aller Spieler, Verbündete nebeneinander"
 	share_bar.draw.connect(_draw_share)
 	top_box.add_child(share_bar)
@@ -317,7 +323,11 @@ func _build_top_bar() -> void:
 			l.mouse_filter = Control.MOUSE_FILTER_STOP
 			top_box.add_child(l)
 			bars.append(l)
-	top_box.add_child(UiStyle.label("Ziel %d %%" % int(game.win_percent), 13, UiStyle.GOLD))
+	var goal := UiStyle.label("Ziel: Basis zerstören" if game.win_base() else "Ziel %d %%" % int(game.win_percent), 13, UiStyle.GOLD)
+	goal.mouse_filter = Control.MOUSE_FILTER_STOP
+	goal.tooltip_text = "Wer seinen letzten Bauhof verliert, scheidet aus. Der Kartenanteil entscheidet nicht." if game.win_base() \
+		else "So viel der Karte muss dein Team halten"
+	top_box.add_child(goal)
 	clock_label = UiStyle.label("0:00", 13, UiStyle.DIM)
 	top_box.add_child(clock_label)
 	pause_label = UiStyle.label("PAUSE", 0, Color(1, 0.4, 0.3))
@@ -355,6 +365,8 @@ func _draw_share() -> void:
 		else:
 			right -= pw
 			share_bar.draw_rect(Rect2(right, 0, pw, h), p.color)
+	if game.win_base():
+		return
 	var gx := w * game.win_percent / 100.0
 	var y := -3.0
 	while y < h + 3.0:
@@ -510,11 +522,13 @@ func _build_build_panel() -> void:
 	vb.add_child(queue_label)
 	vb.add_child(HSeparator.new())
 	vb.add_child(UiStyle.label("Neue Einheiten starten mit", 13, UiStyle.DIM))
-	var nb := HBoxContainer.new()
-	nb.add_theme_constant_override("separation", 4)
-	vb.add_child(nb)
-	for lvl in 4:
-		var b := _hud_button(["Aus", "Def", "Off", "Agr"][lvl], "Neu produzierte Einheiten starten so. " + AUTO_TIPS[lvl], true)
+	var nb: HBoxContainer
+	for lvl in Defs.AUTO_MAX + 1:
+		if lvl == 0 or lvl == 4:
+			nb = HBoxContainer.new()
+			nb.add_theme_constant_override("separation", 4)
+			vb.add_child(nb)
+		var b := _hud_button(["Aus", "Def", "Off", "Agr", "Front +", "Front =", "Basis", "Rohst."][lvl], "Neu produzierte Einheiten starten so. " + AUTO_TIPS[lvl], true)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.add_theme_color_override("font_pressed_color", AUTO_COLORS[lvl])
 		b.add_theme_color_override("font_hover_pressed_color", AUTO_COLORS[lvl])
@@ -678,9 +692,9 @@ func _build_selection_panel() -> void:
 	sel_panel.anchor_right = 0.5
 	sel_panel.anchor_top = 1.0
 	sel_panel.anchor_bottom = 1.0
-	sel_panel.offset_left = -290
-	sel_panel.offset_right = 290
-	sel_panel.offset_top = -192
+	sel_panel.offset_left = -345
+	sel_panel.offset_right = 345
+	sel_panel.offset_top = -232
 	sel_panel.offset_bottom = -74
 	root.add_child(sel_panel)
 	var hb := HBoxContainer.new()
@@ -733,21 +747,35 @@ func _build_selection_panel() -> void:
 	_key_text(deploy_btn, "Bauhof aufbauen (%s)", "deploy")
 	deploy_btn.pressed.connect(func(): game.submit_command({"type": "deploy", "player": pid, "units": input._ids(input.selected_units())}))
 	cmd_box.add_child(deploy_btn)
+	derrick_btn = _hud_button("", "Der Pionier wird auf einem eigenen Rohstofffeld, das ganz von eigenen Feldern umgeben ist, zum Förderturm")
+	_key_text(derrick_btn, "Förderturm bauen (%s)", "deploy")
+	derrick_btn.pressed.connect(func(): game.submit_command({"type": "deploy", "player": pid, "units": input._ids(input.selected_units())}))
+	cmd_box.add_child(derrick_btn)
 	cmd_box.add_child(UiStyle.label("Rechtsklick: bewegen", 12, UiStyle.DIM))
-	auto_box = HBoxContainer.new()
+	auto_box = VBoxContainer.new()
 	auto_box.add_theme_constant_override("separation", 4)
 	right.add_child(auto_box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	auto_box.add_child(row)
 	var al := UiStyle.label("", 13, UiStyle.DIM)
 	_key_text(al, "Auto (%s)", "auto")
 	al.custom_minimum_size = Vector2(62, 0)
-	auto_box.add_child(al)
-	for lvl in 4:
-		var b := _hud_button(["Aus", "Defensiv", "Offensiv", "Aggressiv"][lvl], AUTO_TIPS[lvl], true)
+	row.add_child(al)
+	for lvl in Defs.AUTO_MAX + 1:
+		if lvl == 4:
+			row = HBoxContainer.new()
+			row.add_theme_constant_override("separation", 4)
+			auto_box.add_child(row)
+		var b := _hud_button(["Aus", "Defensiv", "Offensiv", "Aggressiv", "", "", "", ""][lvl], AUTO_TIPS[lvl], true)
+		if lvl >= 4:
+			_key_text(b, ["Front-Offensive (%s)", "Front halten (%s)", "Basis schützen (%s)", "Ressourcenjäger (%s)"][lvl - 4],
+				["front_push", "front_hold", "base_guard", "hunt"][lvl - 4])
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.add_theme_color_override("font_pressed_color", AUTO_COLORS[lvl])
 		b.add_theme_color_override("font_hover_pressed_color", AUTO_COLORS[lvl])
 		b.pressed.connect(func(): input.set_auto(lvl))
-		auto_box.add_child(b)
+		row.add_child(b)
 		auto_buttons.append(b)
 
 
@@ -797,6 +825,7 @@ func _update_info(p: PlayerState) -> void:
 	for k in new_auto_buttons.size():
 		new_auto_buttons[k].set_pressed_no_signal(k == p.new_auto)
 	var own_units: Array = sel.filter(func(e): return e.kind == "unit" and e.owner_id == pid)
+	derrick_btn.visible = own_units.any(func(e): return e.def.get("builder", false))
 	var fighters: Array = own_units.filter(func(e): return float(e.def["power"]) > 0.0)
 	cmd_box.visible = not own_units.is_empty()
 	auto_box.visible = not fighters.is_empty()
@@ -826,6 +855,8 @@ func _update_info(p: PlayerState) -> void:
 	var txt := "Feld: %s\nBesitz: %s" % [t, own]
 	if g.terrain_ok(hx):
 		txt += "\nKontrolle: %d %% · Belegt: %d / %d" % [int(g.control[hx]), g.occ[hx], Defs.HEX_CAPACITY]
+	if g.resource[hx] == 1 and pid >= 0 and g.tile_owner[hx] == pid and g.building[hx] == 0:
+		txt += "\nFörderturm: " + ("möglich (Pionier)" if game.derrick_reason(pid, hx) == "" else "erst wenn eingekreist")
 	tile_label.text = txt
 
 
@@ -883,7 +914,7 @@ func jump_to_alert() -> void:
 func _on_announce(player_id: int, key: String, hx: int) -> void:
 	if player_id != pid or hx < 0:
 		return
-	if key == "base_attack":
+	if key in ["base_attack", "derrick_attack"]:
 		_alert_hex = hx
 		_alert_until = Time.get_ticks_msec() + 7000
 	elif key in ["tile_lost", "resource_lost"] and Time.get_ticks_msec() > _alert_until:
@@ -1197,7 +1228,7 @@ func close_pause_menu() -> void:
 # ---------------------------------------------------------------- Verbandsleiste
 
 const SHORT := {"schuetze": "Sch", "raketen": "Rak", "buggy": "Bug", "panzer": "Pz", "baufahrzeug": "Bau",
-	"scharf": "Ssz", "artillerie": "Art", "flak": "Flk", "heli": "Hel"}
+	"scharf": "Ssz", "artillerie": "Art", "flak": "Flk", "heli": "Hel", "pionier": "Pio"}
 
 
 func _build_squad_bar() -> void:

@@ -486,7 +486,7 @@ func _on_lobby(lb: Dictionary) -> void:
 	_setting("Karte", "size", NetProto.SIZE_NAMES, int(st.get("size", 1)), admin)
 	var must_hex := slots.size() > NetProto.RECT_PLAYERS   # so viele passen nur auf ein Sechseck
 	_setting("Form", "shape", NetProto.SHAPE_NAMES, 1 if must_hex else int(st.get("shape", 0)), admin and not must_hex)
-	_setting("Siegziel", "win", NetProto.WINS.map(func(w): return "%d %%" % int(w)), int(st.get("win", 2)), admin)
+	_setting("Siegziel", "win", NetProto.WINS.map(NetProto.win_name), int(st.get("win", 2)), admin)
 
 	ready_btn.visible = not admin
 	ready_btn.set_pressed_no_signal(me_ready)

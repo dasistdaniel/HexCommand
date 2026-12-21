@@ -31,15 +31,24 @@ Im Hauptmenü auf **Mehrspieler**.
 - **Luft:** Der Flugplatz (braucht die Waffenfabrik) baut Hubschrauber. Sie fliegen über Wasser, Berge und Wald, belegen keinen Platz auf den Feldern und erobern nichts. Treffen können sie nur Raketentrupp, Geschützturm, Flakpanzer und andere Hubschrauber; Schützen, Scharfschützen, Buggys, Panzer und Artillerie kommen nicht nach oben. Der Flakpanzer (Waffenfabrik) ist die günstige Antwort.
 - **Besondere Einheiten:** Der Scharfschütze sieht 6 Felder weit und trifft Infanterie auf 3 Felder, ist gegen Fahrzeuge und Gebäude aber fast wirkungslos. Die Artillerie reicht 4 Felder (weiter als ein Geschützturm) und ist stark gegen Gebäude, kann aber Nachbarfelder nicht beschießen und trifft Einheiten nur, wenn jemand sie sieht.
 - **Einkommen:** jedes eigene Feld 0,15 $/s, Rohstofffelder (Kristalle) 3 $/s.
+- **Förderturm:** schützt ein Rohstofffeld. Gegner müssen ihn erst zerstören, bevor sie das Feld einnehmen können. Er bringt 2 $/s zusätzlich (zusammen 5 $/s) und schießt schwach auf Gegner bis 2 Felder Entfernung, nicht auf Hubschrauber.
+- **Pionier** (Kaserne, 400 $): unbewaffnet, baut den Förderturm und wird dabei verbraucht. Das Rohstofffeld muss dir gehören und ringsum von eigenen oder verbündeten Feldern umgeben sein. Von Hand: auf das Feld schicken, dann B. Mit einer beliebigen Automatik sucht er sich selbst Rohstofffelder, nimmt sie ein, kreist sie ein und baut; Gegnern weicht er dabei aus.
 - **Bauen:** nur auf eigenen, voll eroberten Feldern im Umkreis von 4 Feldern um einen Bauhof. Gebäude halten ihr Feld.
 - **Gelände:** Wald verlangsamt, gibt Infanterie Deckung und verbirgt Einheiten (nur aus der Nähe sichtbar). Hügel: +1 Reichweite gegen tiefer stehende Ziele und mehr Sicht. Berge und Wasser sind nicht begehbar.
 - **Auto-Erobern:** Eine markierte Gruppe teilt sich in Trupps (bis 5), die jeweils ein Feld gemeinsam einnehmen und dann weiterziehen; Rohstofffelder zuerst. Ein normaler Bewegungs- oder Stoppbefehl schaltet die Automatik ab. Farbpunkt über der Einheit zeigt die Stufe.
   - *Defensiv* (grün): nur freie neutrale Felder im Umkreis von 3 Feldern um den Befehlsort.
   - *Offensiv* (gelb): auch gegnerische Felder ohne gegnerische Einheiten, Umkreis 6 (wird erweitert, wenn nichts mehr da ist).
   - *Aggressiv* (rot): auch von Gegnern besetzte Felder, Umkreis 10, kämpft sich durch.
-  - **Neue Einheiten** (Seitenleiste): frisch produzierte Einheiten starten im gewählten Modus (Standard: Offensiv), ab Sammelpunkt bzw. Fabrik.
+- **Front, Basis, Rohstoffe:** vier weitere Automatik-Befehle ohne festes Einsatzgebiet. Bewegungs- oder Stoppbefehl schaltet auch sie ab.
+  - *Front-Offensive* (orange, R): geht zur nächsten Grenze und schiebt sie Feld für Feld vor, auch gegen Gegner. Erobert werden nur Felder, die an mindestens zwei eigene grenzen (in Engpässen reicht eins), Lücken zuerst: so rückt die Front in der Breite vor.
+  - *Front halten* (hellblau, T): verteilt sich entlang der Grenze, zuerst dort, wo gegnerisches Gebiet anschließt. Dringt in der Nähe ein Gegner ein, rücken die Trupps an und kehren danach zurück. Erobert nichts.
+  - *Basis schützen* (violett, V): sammelt sich in einem Ring um den nächsten Bauhof, knapp außerhalb des Bauradius, und greift Gegner an, die der Basis nahe kommen.
+  - *Ressourcenjäger* (türkis, C): nimmt Rohstofffelder ein, dann die Felder ringsum, und zerstört gegnerische Fördertürme.
+- **Neue Einheiten** (Seitenleiste): frisch produzierte Einheiten starten im gewählten Modus (Standard: Offensiv), ab Sammelpunkt bzw. Fabrik.
 - **Verbände:** bis zu 9, unten als Leiste mit Anzahl, Zusammensetzung, Lebenspunkten und Auto-Modus (Farbe). Mit „Verstärkung für Verband“ (Seitenleiste oder Rechtsklick auf den Verband) treten neue Einheiten dem Verband bei, laufen zu ihm und übernehmen seinen Auto-Modus.
-- **Sieg:** Zielanteil der begehbaren Felder halten oder alle Gegner vernichten.
+- **Sieg:** Vor dem Spiel wählbar:
+  - *Kartenanteil* (40 bis 80 %): den Anteil der begehbaren Felder halten oder alle Gegner vernichten.
+  - *Basis zerstören:* Wer seinen letzten Bauhof verliert, scheidet sofort mit allen Einheiten und Gebäuden aus. Der Kartenanteil zählt nicht. Ein Baufahrzeug allein rettet nicht, ein zweiter Bauhof schon. Im Team gewinnt, wer als letztes noch einen Bauhof hat.
 
 ## Steuerung
 
@@ -50,9 +59,10 @@ Im Hauptmenü auf **Mehrspieler**.
 | Rechtsklick | Bewegen bzw. Angreifen |
 | Rechtsklick mit Kaserne/Fabrik | Sammelpunkt |
 | G (oder Knöpfe in der Seitenleiste) | Auto-Erobern für die Auswahl: Aus → Defensiv → Offensiv → Aggressiv |
+| R / T / V / C | Front-Offensive / Front halten / Basis schützen / Ressourcenjäger |
 | F, dann Linksklick | Angriffsbewegung |
 | X | Stopp |
-| B | Baufahrzeug zum Bauhof aufbauen |
+| B | Baufahrzeug zum Bauhof aufbauen, Pionier zum Förderturm |
 | Mittlere Maustaste ziehen, WASD / Pfeile / Bildschirmrand | Kamera schwenken |
 | Q / E, Shift + mittlere Maustaste | Drehen / Neigen |
 | Minikarte: Linksklick/Ziehen, Rechtsklick | Kamera dorthin / Auswahl dorthin schicken |

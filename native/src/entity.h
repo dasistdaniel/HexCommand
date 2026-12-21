@@ -51,7 +51,7 @@ public:
 	ENTITY_FIELD(double, repath_t, 0.0)
 	ENTITY_FIELD(double, wait_t, 0.0)
 	ENTITY_FIELD(int, target_id, 0)
-	ENTITY_FIELD(int, auto_mode, 0)         // 0 aus, 1 defensiv, 2 offensiv, 3 aggressiv
+	ENTITY_FIELD(int, auto_mode, 0)         // 0 aus, 1 defensiv, 2 offensiv, 3 aggressiv, 4 Front-Offensive, 5 Front halten, 6 Basis schützen, 7 Ressourcenjäger
 	ENTITY_FIELD(int, auto_anchor, -1)      // Mittelpunkt des Einsatzgebiets
 	ENTITY_FIELD(int, auto_group, 0)
 	ENTITY_FIELD(int, squad, 0)             // Verband 1-9, 0 = keiner

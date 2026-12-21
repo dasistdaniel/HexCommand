@@ -11,7 +11,7 @@ extends RefCounted
 const PORT := 7777
 const DISCOVERY_PORT := 7779
 const DEFAULT_SERVER := "hexcommand.ids-gaming.de:2612"   # vorbelegte Adresse im Mehrspieler-Menü
-const VERSION := 7
+const VERSION := 8
 const DOWNLOAD_URL := "https://github.com/dasistdaniel/HexCommand/releases/latest"
 const MAX_PLAYERS := 6
 const MAX_ROOMS := 8         # Räume (gleichzeitige Spiele) pro Server
@@ -27,7 +27,8 @@ const HEX_RADII := [16, 21, 29, 42, 60]   # Sechseck-Karten mit etwa gleich viel
 const SIZE_NAMES := ["Klein", "Mittel", "Groß", "Riesig", "Gigantisch"]
 const SHAPE_NAMES := ["Rechteck", "Sechseck"]
 const RECT_PLAYERS := 4           # mehr Spieler passen nur auf Sechseck-Karten
-const WINS := [40.0, 50.0, 60.0, 70.0, 80.0]
+const WIN_BASE := 0.0             # statt eines Kartenanteils: die Bauhöfe aller Gegner zerstören
+const WINS := [40.0, 50.0, 60.0, 70.0, 80.0, WIN_BASE]
 const TEAM_NAMES := ["–  allein", "Team 1", "Team 2", "Team 3", "Team 4"]
 const DIFF_NAMES := ["Leicht", "Normal", "Schwer"]
 
@@ -41,6 +42,11 @@ static func map_cfg(size: int, shape: int, count: int) -> Dictionary:
 		var side: int = HEX_RADII[size] * 2 + 1
 		return {"w": side, "h": side, "hex": true}
 	return {"w": SIZES[size].x, "h": SIZES[size].y, "hex": false}
+
+
+## Siegziel für Knöpfe und Anzeigen
+static func win_name(win: float) -> String:
+	return "Basis zerstören" if win == WIN_BASE else "%d %%" % int(win)
 
 
 ## Teamnummer im Spiel für Platz k: 0 = „allein“ (eigenes Team), sonst Team 1–4

@@ -60,10 +60,11 @@ func _draw() -> void:
 	draw_line(Vector2(PAD_L, PAD_T + h), Vector2(PAD_L + w, PAD_T + h), label_col)
 	draw_line(Vector2(PAD_L, PAD_T), Vector2(PAD_L, PAD_T + h), label_col)
 
-	# Siegmarke
-	var wy: float = to_px.call(0.0, win).y
-	draw_dashed_line(Vector2(PAD_L, wy), Vector2(PAD_L + w, wy), Color(1, 0.85, 0.3, 0.7), 1.5, 6.0)
-	draw_string(font, Vector2(PAD_L + w - 40, wy - 4), "Sieg", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.85, 0.3))
+	# Siegmarke (beim Siegziel "Basis zerstören" gibt es keine)
+	if win != NetProto.WIN_BASE:
+		var wy: float = to_px.call(0.0, win).y
+		draw_dashed_line(Vector2(PAD_L, wy), Vector2(PAD_L + w, wy), Color(1, 0.85, 0.3, 0.7), 1.5, 6.0)
+		draw_string(font, Vector2(PAD_L + w - 40, wy - 4), "Sieg", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.85, 0.3))
 
 	# Linien je Spieler
 	if hist.size() < 2:

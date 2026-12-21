@@ -17,6 +17,8 @@ declare -A T=(
   [resource_lost]="Rohstofffeld verloren."
   [resource_captured]="Rohstofffeld erobert."
   [mcv_deployed]="Bauhof aufgebaut."
+  [derrick_built]="Förderturm errichtet."
+  [derrick_attack]="Förderturm wird angegriffen!"
   [low_funds]="Unzureichende Geldmittel."
   [player_defeated]="Spieler vernichtet."
   [victory]="Mission erfüllt."
@@ -42,7 +44,10 @@ pd="$HOME/.local/share/piper"
 piper_bin=$(command -v piper-tts || true)
 [[ -z "$piper_bin" && -x "$pd/venv/bin/piper" ]] && piper_bin="$pd/venv/bin/piper"
 [[ -z "${PIPER_MODEL:-}" && -f "$pd/de_DE-thorsten-high.onnx" ]] && PIPER_MODEL="$pd/de_DE-thorsten-high.onnx"
-for key in "${!T[@]}"; do
+# Ohne Angabe alle, sonst nur die genannten: tools/make_voice.sh derrick_built
+keys=("$@")
+[[ $# -eq 0 ]] && keys=("${!T[@]}")
+for key in "${keys[@]}"; do
   if [[ -n "${PIPER_MODEL:-}" && -n "$piper_bin" ]]; then
     echo "${T[$key]}" | "$piper_bin" -m "$PIPER_MODEL" -f "$out/$key.wav" >/dev/null
   else

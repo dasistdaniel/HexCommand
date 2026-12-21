@@ -66,6 +66,7 @@ class SimCore : public RefCounted {
 	std::vector<int64_t> hex_teams, block_teams; // wer dort etwas stehen hat, ein Bit je Team
 	PackedInt32Array teams;                  // Spieler -> Team
 	std::vector<double> alarm_t;             // Spieler -> wann zuletzt "Basis wird angegriffen"
+	std::vector<double> derrick_alarm_t;     // dasselbe für Fördertürme
 	int work_n = 0;
 	int work_i = 0;
 
@@ -82,8 +83,14 @@ class SimCore : public RefCounted {
 	Vector3 center(int i) const { return Vector3(px[i], tops[i], pz[i]); }
 	bool allied(int a, int b) const;
 	bool enemy_on(int hx, int pid) const;
+	bool enemy_derrick(int hx, int pid) const; // gegnerischer Förderturm, den pid kennt
 	bool is_visible_to(const Entity *e, int pid) const;
 	Entity *alive(int id) const;
+	int front_kind(int i, int pid) const;    // 0 keine Grenze, 1 zu neutralem, 2 zu gegnerischem Gebiet
+	int crowd(int i, int pid) const;         // eigene Einheiten auf dem Feld und direkt daneben
+	int front_push(int pid, int from, const Dictionary &claims) const;
+	int front_hold(const Entity *lead, const Dictionary &claims) const;
+	int base_guard(const Entity *lead, const Dictionary &claims) const;
 	int free_hex(int center_hex, int slots);
 	std::vector<int> nbs_inward(int i) const;
 	Array find_path(int from, int to, int avoid = -1);
@@ -126,11 +133,16 @@ public:
 	int free_hex_near(int center_hex, int slots);
 	// Auto-Modus: bestes Feld zum Erobern im Einsatzgebiet um anchor, -1 = keins. claims wie bei capture_target
 	int auto_target(int pid, int from, int anchor, int level, const Dictionary &claims);
+	// Dasselbe für Front-Offensive (4), Front halten (5) und Basis schützen (6), ohne festes
+	// Einsatzgebiet. -1 = stehen bleiben
+	int post_target(const Ref<Entity> &lead, int level, const Dictionary &claims);
 
 	// Suchen für die KI. Alle liefern die Objekte in der Reihenfolge ihrer Entstehung
 	Array units(int pid) const;
 	Array armed_units(int pid) const;
 	Array idle_units(int pid);                           // bewaffnet, ohne Befehl, Feld gesichert
+	Array idle_hunters(int pid);                         // dasselbe für Pioniere als Ressourcenjäger
+	bool enemy_near(int hx, int pid);                    // sichtbarer Gegner auf dem Feld oder daneben
 	Array buildings(int pid, const String &type) const;  // pid -1 = alle Spieler, type "" = alle
 	int count_units(int pid, const String &type) const;  // type "" = alle
 	int enemy_air(int pid) const;
