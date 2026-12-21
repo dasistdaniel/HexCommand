@@ -2,7 +2,7 @@
 
 Echtzeit-Strategie auf einem Hexfeld-Raster: Einheiten bauen, Felder erobern, einen eingestellten Anteil der Karte halten. Gegen die KI, im LAN oder übers Internet, mit bis zu 6 Spielern und tausenden Einheiten.
 
-[![Trailer ansehen](docs/media/trailer.jpg)](docs/media/trailer.mp4)
+[![Trailer ansehen](docs/media/trailer.jpg)](https://github.com/user-attachments/assets/9dec133f-9d44-4592-8e90-35407f9fbdec)
 
 <table>
 <tr>
